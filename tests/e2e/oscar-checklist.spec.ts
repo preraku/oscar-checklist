@@ -1,126 +1,349 @@
 import { test, expect, type Page } from "@playwright/test"
 
 const YEAR = "2026"
-const BASE_PATH = `/oscar-checklist/#/years/${YEAR}`
+const pathFor = (year: string) => `/oscar-checklist/#/years/${year}`
+const BASE_PATH = pathFor(YEAR)
+const TOTALS = { 2024: 120, 2025: 120, 2026: 125 }
 
-const getMoviesSeenCount = async (page: Page) => {
-    const stat = page
-        .locator("p")
-        .filter({ hasText: /^Movies:/ })
-        .first()
-    await expect(stat).toBeVisible()
-    const text = await stat.innerText()
-    const match = text.match(/(\d+)\s*\/\s*(\d+)/)
-    if (!match) throw new Error(`Could not parse movies stat from: ${text}`)
-    return { seen: Number(match[1]), total: Number(match[2]) }
-}
+// Nothing here may reach the real server.
+test.beforeEach(async ({ page }) => {
+    await page.route("**/*.workers.dev/**", route => route.abort())
+})
 
-const getStoredWatchedCount = async (page: Page) => {
-    return page.evaluate(year => {
-        const raw = localStorage.getItem(`watchedMovies-${year}`)
-        if (!raw) return 0
-        try {
-            const parsed = JSON.parse(raw)
-            return Array.isArray(parsed) ? parsed.length : 0
-        } catch {
-            return 0
-        }
-    }, YEAR)
-}
+const box = (page: Page, title: string | RegExp) =>
+    page.getByRole("checkbox", { name: title }).first()
 
-test("renders checklist and toggles watched state", async ({ page }) => {
+const getStored = async (page: Page, year = YEAR): Promise<number[]> =>
+    page.evaluate(
+        key => JSON.parse(localStorage.getItem(key) || "[]"),
+        `watchedMovies-${year}`,
+    )
+
+test("marking a film updates every category and the totals", async ({
+    page,
+}) => {
     await page.goto(BASE_PATH)
+    await expect(page.getByRole("heading", { name: /Oscars/ })).toBeVisible()
+    await expect(page.getByText(/You’ve seen 0 of 50 films/)).toBeVisible()
+
+    const directing = page.locator("#award-directing")
+    const sound = page.locator("#award-sound")
+    await directing.getByRole("checkbox", { name: "Sinners" }).click()
+
+    await expect(sound.getByRole("checkbox", { name: "Sinners" })).toBeChecked()
+    await expect(directing.getByText("1 of 5")).toBeVisible()
     await expect(
-        page.getByRole("heading", { name: "Oscars Checklist" }),
+        page.getByText(/1 of 50 films.*16 of 125 nominations.*1 of 14 winners/),
     ).toBeVisible()
+    await expect(page.getByRole("status")).toContainText(
+        "16 nominations in one go",
+    )
+    expect(await getStored(page)).toEqual([3])
 
-    const before = await getMoviesSeenCount(page)
-    expect(before.total).toBeGreaterThan(0)
-
-    const checkbox = page.getByRole("checkbox").first()
-    await checkbox.check()
-    await expect(checkbox).toBeChecked()
-
-    const after = await getMoviesSeenCount(page)
-    expect(after.seen).toBe(before.seen + 1)
-
-    await checkbox.uncheck()
-    await expect(checkbox).not.toBeChecked()
-
-    const reset = await getMoviesSeenCount(page)
-    expect(reset.seen).toBe(before.seen)
+    await sound.getByRole("checkbox", { name: "Sinners" }).click()
+    await expect(
+        directing.getByRole("checkbox", { name: "Sinners" }),
+    ).not.toBeChecked()
+    expect(await getStored(page)).toEqual([])
 })
 
-test("reset clears watched movies", async ({ page }) => {
+for (const [year, total] of Object.entries(TOTALS)) {
+    test(`${year} counts every nomination, doubles included`, async ({
+        page,
+    }) => {
+        await page.goto(pathFor(year))
+        await expect(
+            page.getByText(new RegExp(`0 of ${total} nominations`)),
+        ).toBeVisible()
+    })
+}
+
+test("a film nominated twice in one category counts twice", async ({
+    page,
+}) => {
     await page.goto(BASE_PATH)
-    const checkboxes = page.getByRole("checkbox")
-    const count = await checkboxes.count()
-    expect(count).toBeGreaterThan(1)
-
-    await checkboxes.nth(0).check()
-    await checkboxes.nth(1).check()
-    await expect(checkboxes.nth(0)).toBeChecked()
-    await expect(checkboxes.nth(1)).toBeChecked()
-
-    const stored = await getStoredWatchedCount(page)
-    expect(stored).toBeGreaterThanOrEqual(2)
-
-    await page.getByRole("button", { name: "Reset" }).click()
-    await expect(checkboxes.nth(0)).not.toBeChecked()
-    await expect(checkboxes.nth(1)).not.toBeChecked()
-
-    const storedAfter = await getStoredWatchedCount(page)
-    expect(storedAfter).toBe(0)
+    const category = page.locator("#award-actor-in-a-supporting-role")
+    await category
+        .getByRole("checkbox", { name: /One Battle after Another/ })
+        .click()
+    await expect(category.getByText("2 of 5")).toBeVisible()
+    await expect(
+        category.getByRole("checkbox", { name: /Winner, Sean Penn/ }),
+    ).toBeChecked()
 })
 
-test("toc navigation updates the url and scrolls", async ({ page }) => {
+test("reset clears the list and undo restores it", async ({ page }) => {
     await page.goto(BASE_PATH)
-    // TOC is open by default on desktop viewports (>960px)
-    const tocButton = page
-        .getByRole("complementary", { name: "Awards table of contents" })
-        .getByRole("button")
-        .first()
-    await expect(tocButton).toBeVisible()
-    await tocButton.click()
-    await expect(page).toHaveURL(/award=award-/)
+    await box(page, /^Sinners/).click()
+    await box(page, /^Weapons/).click()
+    expect(await getStored(page)).toHaveLength(2)
 
-    const awardId = new URL(page.url()).searchParams.get("award")
-    expect(awardId).toBeTruthy()
+    await page.getByRole("button", { name: "Reset" }).first().click()
+    await expect(box(page, /^Sinners/)).not.toBeChecked()
+    expect(await getStored(page)).toEqual([])
 
-    const section = page.locator(`#${awardId}`)
-    await expect(section).toBeVisible()
-    await expect(section).toBeInViewport()
+    await page.getByRole("button", { name: "Undo" }).click()
+    await expect(box(page, /^Sinners/)).toBeChecked()
+    await expect(box(page, /^Weapons/)).toBeChecked()
+    expect(await getStored(page)).toHaveLength(2)
 })
 
-test("year menu switches the route", async ({ page }) => {
+test("jumping to a category updates the url and scrolls", async ({ page }) => {
     await page.goto(BASE_PATH)
-    const select = page.getByLabel("Select awards year")
-    await select.selectOption("2024")
+    await page.getByLabel("Jump to").selectOption({ label: "Directing" })
+    await expect(page).toHaveURL(/award=award-directing/)
+    await expect(
+        page.getByRole("heading", { name: "Directing" }),
+    ).toBeInViewport()
+})
+
+test("a link to a category opens there", async ({ page }) => {
+    await page.goto(`/oscar-checklist/?award=award-sound#/years/${YEAR}`)
+    await expect(page.getByRole("heading", { name: "Sound" })).toBeInViewport()
+})
+
+test("year menu switches the route and the list", async ({ page }) => {
+    await page.goto(BASE_PATH)
+    await box(page, /^Sinners/).click()
+    await page.getByLabel("Select awards year").selectOption("2024")
     await expect(page).toHaveURL(/#\/years\/2024/)
+    await expect(page.getByText(/You’ve seen 0 of 53 films/)).toBeVisible()
+    await expect(box(page, /^Oppenheimer/)).toBeVisible()
+    expect(await getStored(page, "2024")).toEqual([])
+})
+
+test("year menu opens the page with every year", async ({ page }) => {
+    await page.goto(BASE_PATH)
+    await page
+        .getByLabel("Select awards year")
+        .selectOption({ label: "Every year" })
+    await expect(page).toHaveURL(/#\/years$/)
+    await expect(
+        page.getByRole("heading", { name: "Every year" }),
+    ).toBeVisible()
+    await page.goBack()
+    await expect(page.getByLabel("Select awards year")).toHaveValue(YEAR)
+})
+
+test("the shelf opens on a first visit, then remembers your choice", async ({
+    page,
+}) => {
+    const hide = page.getByRole("button", { name: "Hide titles" })
+    const show = page.getByRole("button", { name: "Show titles" })
+
+    await page.goto(BASE_PATH)
+    await expect(hide).toBeVisible()
+
+    // Marking a film doesn't close it under you, but the next visit is short.
+    await box(page, /^Sinners/).click()
+    await expect(hide).toBeVisible()
+    await page.reload()
+    await expect(show).toBeVisible()
+
+    await show.click()
+    await page.reload()
+    await expect(hide).toBeVisible()
 })
 
 test("share copies progress to clipboard", async ({ page }) => {
     await page.goto(BASE_PATH)
-    await page.getByRole("button", { name: "Share!" }).click()
-    await expect(page.getByRole("button", { name: /Copied!/ })).toBeVisible()
+    await page.getByRole("button", { name: "Share" }).click()
+    await expect(page.getByRole("button", { name: "Copied!" })).toBeVisible()
 
     const text = await page.evaluate(() => navigator.clipboard.readText())
     expect(text).toContain("I've watched")
     expect(text).toContain(`#/years/${YEAR}`)
 })
 
-test.describe("mobile layout", () => {
+test("filters and sorts films", async ({ page }) => {
+    await page.goto(BASE_PATH)
+    await box(page, /^Sinners/).click()
+
+    const shelf = page.getByRole("group", { name: /Wider means/ })
+    const nav = page.getByRole("navigation")
+    await page.evaluate(() => window.scrollTo(0, 0))
+    const navTop = (await nav.boundingBox())?.y
+    await expect(shelf.getByRole("button")).toHaveCount(50)
+
+    await page.getByRole("button", { name: "Winners", exact: true }).click()
+    await expect(shelf.getByRole("button")).toHaveCount(14)
+    expect((await nav.boundingBox())?.y).toBe(navTop)
+    const directing = page.locator("#award-directing")
+    await expect(directing.getByRole("checkbox")).toHaveCount(1)
+    await expect(directing.getByText("1 of 5")).toBeVisible()
+
+    await page.getByRole("button", { name: "Seen", exact: true }).click()
+    await expect(shelf.getByRole("button")).toHaveCount(1)
+    expect((await nav.boundingBox())?.y).toBe(navTop)
+    await expect(directing.getByRole("checkbox")).toHaveCount(1)
+    await expect(page.locator("#award-casting")).toBeVisible()
+    await expect(page.locator("#award-documentary-short-film")).toHaveCount(0)
+
+    await page.getByRole("button", { name: "All", exact: true }).click()
+    await page.getByRole("button", { name: "By film" }).click()
+    await expect(
+        page.getByRole("heading", { name: "Five or more nominations" }),
+    ).toBeVisible()
+    await page.getByLabel("Sort films").selectOption("wins")
+    await expect(
+        page.getByRole("heading", { name: "Won an Oscar" }),
+    ).toBeVisible()
+})
+
+test("filtering keeps your place in the list", async ({ page }) => {
+    await page.goto(BASE_PATH)
+    await box(page, /^Sinners/).click()
+    await page.getByLabel("Jump to").selectOption({ label: "Cinematography" })
+    const heading = page.getByRole("heading", { name: "Cinematography" })
+    // Wait for the page to finish gliding there.
+    const top = async () => Math.round((await heading.boundingBox())?.y ?? 0)
+    await expect.poll(top).toBe(80)
+
+    for (const name of ["Winners", "Seen", "Not seen", "All"]) {
+        // A plain click() makes Playwright scroll the sticky bar first.
+        await page
+            .getByRole("button", { name, exact: true })
+            .dispatchEvent("click")
+        await expect.poll(top).toBe(80)
+    }
+})
+
+test("a film's category link opens that category", async ({ page }) => {
+    await page.goto(BASE_PATH)
+    await page.getByRole("button", { name: "By film" }).click()
+    await page
+        .getByRole("listitem")
+        .filter({ has: page.getByRole("checkbox", { name: /^F1/ }) })
+        .getByRole("link", { name: "Film Editing" })
+        .click()
+    const editing = page.locator("#award-film-editing")
+    await expect(editing.getByRole("checkbox", { name: /^F1/ })).toBeFocused()
+    await expect(page).toHaveURL(/award=award-film-editing#\/years\/2026/)
+})
+
+test.describe("signed in", () => {
+    const API = "**/api/v1/movies**"
+
+    test("an early tap is added to the saved list, not written over it", async ({
+        page,
+    }) => {
+        const pushed: number[][] = []
+        let release = () => {}
+        const held = new Promise<void>(resolve => (release = resolve))
+        await page.addInitScript(() => localStorage.setItem("token", "test"))
+        await page.route(API, async route => {
+            if (route.request().method() === "POST") {
+                pushed.push(route.request().postDataJSON().movies)
+                return route.fulfill({ json: {} })
+            }
+            await held
+            return route.fulfill({ json: [1, 6] })
+        })
+
+        await page.goto(BASE_PATH)
+        await box(page, /^Sinners/).click()
+        expect(pushed).toEqual([])
+        release()
+
+        await expect(page.getByText(/You’ve seen 3 of 50 films/)).toBeVisible()
+        expect(pushed.length).toBeGreaterThan(0)
+        for (const movies of pushed)
+            expect([...movies].sort((a, b) => a - b)).toEqual([1, 3, 6])
+    })
+
+    test("signing in loads the saved list and signing out clears it", async ({
+        page,
+    }) => {
+        await page.route("**/auth/login", route =>
+            route.request().postDataJSON().password === "right"
+                ? route.fulfill({ json: { token: "test" } })
+                : route.fulfill({
+                      status: 401,
+                      json: { message: "Invalid credentials" },
+                  }),
+        )
+        await page.route(API, route => route.fulfill({ json: [1, 6] }))
+
+        await page.goto(BASE_PATH)
+        await page.getByRole("button", { name: "Sign in" }).click()
+        const dialog = page.getByRole("dialog", { name: "Sign in" })
+        await dialog.getByLabel("Username").fill("someone")
+        await dialog.getByLabel("Password").fill("wrong")
+        await dialog.getByRole("button", { name: "Sign in" }).click()
+        await expect(dialog.getByRole("alert")).toHaveText(
+            "Invalid credentials",
+        )
+
+        await dialog.getByLabel("Password").fill("right")
+        await dialog.getByRole("button", { name: "Sign in" }).click()
+        await expect(dialog).toBeHidden()
+        await expect(page.getByText(/You’ve seen 2 of 50 films/)).toBeVisible()
+
+        await page.getByRole("button", { name: "Sign out" }).click()
+        await expect(page.getByText(/You’ve seen 0 of 50 films/)).toBeVisible()
+        await expect(
+            page.getByRole("button", { name: "Sign in" }),
+        ).toBeVisible()
+    })
+})
+
+test("the years page lists every year with its progress", async ({ page }) => {
+    await page.goto(BASE_PATH)
+    await box(page, /^Sinners/).click()
+    await page.getByRole("link", { name: "Every year" }).click()
+    await expect(page.getByText(/You’ve seen 1 of 50 films/)).toBeVisible()
+    await page.getByRole("link", { name: /^2025/ }).click()
+    await expect(page).toHaveURL(/#\/years\/2025/)
+})
+
+test.describe("phone", () => {
     test.use({ viewport: { width: 375, height: 812 } })
 
-    test("toc fab opens the awards list", async ({ page }) => {
+    test("the shelf swipes, and pressing a film marks it", async ({ page }) => {
         await page.goto(BASE_PATH)
-        const fab = page.getByRole("button", { name: "Awards", exact: true })
-        await expect(fab).toBeVisible()
-        await fab.click()
+        const shelf = page.getByRole("group", { name: /Every film/ })
+        const last = shelf.getByRole("button").last()
+        await expect(last).not.toBeInViewport()
+
+        await shelf.hover()
+        await page.mouse.wheel(5000, 0)
+        await expect(last).toBeInViewport()
+        await last.click()
+        await expect(last).toHaveAttribute("aria-pressed", "true")
+        await expect(page.getByText(/You’ve seen 1 of 50 films/)).toBeVisible()
+    })
+
+    test("views and filters fold into menus on one line", async ({ page }) => {
+        await page.goto(BASE_PATH)
+        await box(page, /^Sinners/).click()
+        await expect(page.getByRole("button", { name: "By film" })).toBeHidden()
+
+        const menu = (name: string) => page.getByRole("combobox", { name })
+        await menu("Show").selectOption("Seen")
         await expect(
-            page.getByRole("complementary", {
-                name: "Awards table of contents",
-            }),
+            page.locator("#award-directing").getByRole("checkbox"),
+        ).toHaveCount(1)
+        await menu("Group by").selectOption("By film")
+        await menu("Sort films").selectOption("Most wins")
+        await expect(
+            page.getByRole("heading", { name: "Won an Oscar" }),
         ).toBeVisible()
+        expect((await page.getByRole("navigation").boundingBox())?.height).toBe(
+            58,
+        )
+    })
+
+    test("jumps to a category without sideways scrolling", async ({ page }) => {
+        await page.goto(BASE_PATH)
+        await page.getByLabel("Jump to").selectOption({ label: "Directing" })
+        await expect(
+            page.getByRole("heading", { name: "Directing" }),
+        ).toBeInViewport()
+        const overflow = await page.evaluate(
+            () =>
+                document.documentElement.scrollWidth -
+                document.documentElement.clientWidth,
+        )
+        expect(overflow).toBe(0)
     })
 })

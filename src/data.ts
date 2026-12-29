@@ -1,31 +1,9 @@
 const mayDecemberPoster = `${import.meta.env.BASE_URL}posters/2024/may_december.jpg`
 
-const getUniqueNominees = (nominees: number[]) => {
-    return Array.from(new Set(nominees))
-}
-
-const getMovieToNominationsMap = (
-    awardsList: Award[],
-): Map<number, string[]> => {
-    const movieToNomsMap = new Map<number, string[]>()
-    awardsList.forEach(award => {
-        getUniqueNominees(award.nominees).forEach(nominee => {
-            const nominations = movieToNomsMap.get(nominee)
-            if (nominations) {
-                nominations.push(award.name)
-            } else {
-                movieToNomsMap.set(nominee, [award.name])
-            }
-        })
-    })
-
-    return movieToNomsMap
-}
-
+// Two people from one film in one category are two nominations, so the film is
+// listed twice in that award's nominees and counted twice here.
 const getTotalNominations = (awardsList: Award[]) => {
-    return awardsList.reduce((acc, award) => {
-        return acc + getUniqueNominees(award.nominees).length
-    }, 0)
+    return awardsList.reduce((acc, award) => acc + award.nominees.length, 0)
 }
 
 const POSTERS_URL = `${import.meta.env.BASE_URL}posters`
@@ -74,6 +52,7 @@ export type Award = {
     name: string
     nominees: number[]
     winner?: number | number[]
+    winnerCredit?: string // Which one won, when a film is nominated twice in one category
 }
 
 const getPosterFileNameFromTitle = (title: string) => {
@@ -117,7 +96,7 @@ const movies2024: Movie[] = [
         title: "Barbie",
         "Best Supporting Actor": "Ryan Gosling",
         "Best Supporting Actress": "America Ferrera",
-        "Original Song*": "I'm Just Ken & What Was I Made For?*",
+        "Original Song*": "I'm Just Ken & What Was I Made For?",
         imdb: "https://www.imdb.com/title/tt23561238",
         watched: false,
         poster: "https://m.media-amazon.com/images/I/71BgdzmFDAL._AC_UF894,1000_QL80_.jpg",
@@ -519,7 +498,7 @@ const awards2024: Award[] = [
     { id: 14, name: "Sound", nominees: [28, 5, 29, 8, 9], winner: 9 },
     { id: 15, name: "Visual Effects", nominees: [28, 30, 31, 29, 25], winner: 30 },
     { id: 16, name: "Original Score", nominees: [0, 32, 4, 6, 8], winner: 6 },
-    { id: 17, name: "Original Song*", nominees: [17, 2, 18, 4], winner: 2 },
+    { id: 17, name: "Original Song*", nominees: [17, 2, 2, 18, 4], winner: 2, winnerCredit: "What Was I Made For?" },
     { id: 18, name: "Documentary Feature", nominees: [33, 34, 35, 36, 37], winner: 37 },
     { id: 19, name: "International Feature", nominees: [13, 14, 15, 16, 9], winner: 9 },
     { id: 20, name: "Animated Short", nominees: [38, 39, 40, 41, 42], winner: 42 },
@@ -635,7 +614,7 @@ const movies2025: Movie[] = [
         "Makeup and Hairstyling":
             "Julia Floch Carbonel, Emmanuel Janvier and Jean-Christophe Spadaccini",
         "Music (Original Score)": "Clément Ducol and Camille",
-        "Music (Original Song)*": "El Mal, Mi Camino*",
+        "Music (Original Song)*": "El Mal & Mi Camino",
         Sound: "Erwan Kerzanet, Aymeric Devoldère, Maxence Dussère, Cyril Holtz and Niels Barletta",
         "Writing (Adapted Screenplay)":
             "Screenplay by Jacques Audiard; In collaboration with Thomas Bidegain, Léa Mysius and Nicolas Livecchi",
@@ -1055,8 +1034,9 @@ const awards2025: Award[] = [
     {
         id: 22,
         name: "Music (Original Song)*",
-        nominees: [8, 48, 2, 49],
+        nominees: [8, 8, 48, 2, 49],
         winner: 8,
+        winnerCredit: "El Mal",
     },
 ]
 
@@ -1472,6 +1452,7 @@ const awards2026: Award[] = [
         name: "Actor in a Supporting Role",
         nominees: [1, 5, 3, 1, 6],
         winner: 1,
+        winnerCredit: "Sean Penn",
     },
     {
         id: 3,
@@ -1604,7 +1585,6 @@ const awards2026: Award[] = [
 type AnnualFilmData = {
     movies: Movie[]
     awards: Award[]
-    movieToNomsMap: Map<number, string[]>
     totalNominations: number
 }
 
@@ -1612,19 +1592,16 @@ const filmData: Record<string, AnnualFilmData> = {
     2024: {
         movies: movies2024,
         awards: awards2024,
-        movieToNomsMap: getMovieToNominationsMap(awards2024),
         totalNominations: getTotalNominations(awards2024),
     },
     2025: {
         movies: movies2025,
         awards: awards2025,
-        movieToNomsMap: getMovieToNominationsMap(awards2025),
         totalNominations: getTotalNominations(awards2025),
     },
     2026: {
         movies: movies2026,
         awards: awards2026,
-        movieToNomsMap: getMovieToNominationsMap(awards2026),
         totalNominations: getTotalNominations(awards2026),
     },
 }

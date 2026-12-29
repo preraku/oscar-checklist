@@ -1,0 +1,109 @@
+import {
+    useCallback,
+    useEffect,
+    useLayoutEffect,
+    useRef,
+    useState,
+} from "react"
+import { loadWatchedMovies, pushMoviesToBackend } from "./api.ts"
+
+type Edit = (watched: Set<number>) => Set<number>
+
+const storageKey = (year: string) => `watchedMovies-${year}`
+
+export const readSavedMovies = (year: string): Set<number> => {
+    try {
+        const saved = JSON.parse(localStorage.getItem(storageKey(year)) || "[]")
+        return new Set(Array.isArray(saved) ? (saved as number[]) : [])
+    } catch {
+        return new Set()
+    }
+}
+
+const saveLocally = (watched: Set<number>, year: string) =>
+    localStorage.setItem(storageKey(year), JSON.stringify([...watched]))
+
+/** The films seen for a year, kept in this browser and in your account. */
+export const useWatched = (year: string) => {
+    const [state, setState] = useState(() => ({
+        year,
+        watched: readSavedMovies(year),
+    }))
+    // Switching year shows that year's films straight away, never the last one's.
+    let { watched } = state
+    if (state.year !== year) {
+        watched = readSavedMovies(year)
+        setState({ year, watched })
+    }
+
+    const latest = useRef(watched)
+    useLayoutEffect(() => {
+        latest.current = watched
+    }, [watched])
+
+    // Changes made while the account's list is still loading. They're applied
+    // on top of it, so an early tap can't overwrite the saved list.
+    const early = useRef<Edit[] | null>(null)
+
+    const load = useCallback(async () => {
+        const edits: Edit[] = []
+        early.current = edits
+        const loaded = await loadWatchedMovies(year)
+        const next = edits.reduce((set, edit) => edit(set), loaded)
+        if (edits.length > 0) pushMoviesToBackend([...next], year)
+        if (early.current !== edits) return
+        early.current = null
+        latest.current = next
+        setState({ year, watched: next })
+    }, [year])
+
+    useEffect(() => {
+        load()
+        return () => {
+            early.current = null
+        }
+    }, [load])
+
+    const change = useCallback(
+        (edit: Edit) => {
+            const next = edit(latest.current)
+            latest.current = next
+            setState({ year, watched: next })
+            saveLocally(next, year)
+            if (early.current) early.current.push(edit)
+            else pushMoviesToBackend([...next], year)
+            return next
+        },
+        [year],
+    )
+
+    /** Marks or unmarks a film and returns the new list. */
+    const toggle = useCallback(
+        (id: number) => {
+            const on = !latest.current.has(id)
+            return change(set => {
+                const next = new Set(set)
+                if (on) next.add(id)
+                else next.delete(id)
+                return next
+            })
+        },
+        [change],
+    )
+
+    const replace = useCallback(
+        (ids: number[]) => change(() => new Set(ids)),
+        [change],
+    )
+
+    /** Empties the list here and leaves the account's copy alone. */
+    const forget = useCallback(() => {
+        const empty = new Set<number>()
+        early.current = null
+        latest.current = empty
+        setState({ year, watched: empty })
+        saveLocally(empty, year)
+    }, [year])
+
+    return { watched, load, toggle, replace, forget }
+}

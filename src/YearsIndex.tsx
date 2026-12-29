@@ -1,33 +1,62 @@
+import { useMemo, type CSSProperties } from "react"
+import Shelf from "./components/Shelf.tsx"
+import { getCeremonyEdition } from "./constants.ts"
 import { availableYears } from "./data.ts"
+import { roomColor } from "./look.ts"
+import { useLooks } from "./useLooks.ts"
+import { readSavedMovies } from "./useWatched.ts"
+import { getYear, type Year } from "./year.ts"
 
-const YearsIndex = () => {
+const YearRow = ({ year, index }: { year: Year; index: number }) => {
+    const looks = useLooks(year)
+    const watched = useMemo(() => readSavedMovies(year.year), [year])
+    const seen = year.films.filter(film => watched.has(film.id)).length
+
     return (
-        <div className="mx-auto flex w-full max-w-[1280px] flex-col gap-8 px-4 py-6 sm:px-6">
-            <header>
-                <h1 className="m-0 text-[clamp(2.2rem,3vw,3rem)]">
-                    Oscars Checklist
-                </h1>
-                <p className="mt-2 text-muted">
-                    Select a year to open the checklist.
+        <li style={{ "--room": roomColor(index) } as CSSProperties}>
+            <a href={`#/years/${year.year}`}>
+                <h2>{year.year}</h2>
+                <p>
+                    {getCeremonyEdition(year.year)}.{" "}
+                    {seen > 0 ? (
+                        <>
+                            You’ve seen{" "}
+                            <b>
+                                {seen} of {year.films.length}
+                            </b>{" "}
+                            films.
+                        </>
+                    ) : (
+                        `${year.films.length} films, none marked yet.`
+                    )}
                 </p>
-            </header>
-            <section className="rounded-[18px] border border-border bg-card p-6 shadow-[0_18px_26px_rgba(24,17,10,0.12)]">
-                <h2 className="text-2xl">Years</h2>
-                <ul className="mt-4 grid list-none grid-cols-[repeat(auto-fit,minmax(140px,1fr))] gap-3 p-0">
-                    {availableYears.map(year => (
-                        <li key={year}>
-                            <a
-                                className="block rounded-[14px] border border-border bg-[linear-gradient(130deg,#fff7e8_0%,#f1e3d0_100%)] px-4 py-3 text-center font-semibold text-ink transition duration-200 ease-out hover:-translate-y-0.5 hover:border-accent hover:text-accent-ink hover:shadow-[0_10px_18px_rgba(24,17,10,0.16)] dark:bg-[linear-gradient(130deg,#2b2219_0%,#201913_100%)] dark:hover:border-accent dark:hover:text-accent-ink dark:hover:shadow-[0_10px_18px_rgba(0,0,0,0.45)]"
-                                href={`#/years/${year}`}
-                            >
-                                {year}
-                            </a>
-                        </li>
-                    ))}
-                </ul>
-            </section>
-        </div>
+            </a>
+            {looks && (
+                <Shelf
+                    year={year}
+                    looks={looks}
+                    watched={watched}
+                    showTitles={false}
+                />
+            )}
+        </li>
     )
 }
+
+const YearsIndex = () => (
+    <div className="page years">
+        <div className="masthead">
+            <h1>Every year</h1>
+            <div className="acts">
+                <a href="#/">Back to {availableYears[0]}</a>
+            </div>
+        </div>
+        <ul>
+            {availableYears.map((year, index) => (
+                <YearRow key={year} year={getYear(year)} index={index} />
+            ))}
+        </ul>
+    </div>
+)
 
 export default YearsIndex

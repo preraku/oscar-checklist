@@ -5,6 +5,9 @@ export const slugify = (value: string) => {
         .replace(/(^-|-$)/g, "")
 }
 
+export const plural = (count: number, word: string) =>
+    `${count} ${word}${count === 1 ? "" : "s"}`
+
 export const getAwardFromUrl = () => {
     if (typeof window === "undefined") return ""
     const params = new URLSearchParams(window.location.search)
@@ -16,3 +19,10 @@ export const setAwardInUrl = (id: string) => {
     url.searchParams.set("award", id)
     window.history.replaceState(null, "", url.toString())
 }
+
+/** A link that opens the checklist at one category. */
+export const awardHref = (id: string, year: string) =>
+    `?award=${id}#/years/${year}`
+
+export const prefersReducedMotion = () =>
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches

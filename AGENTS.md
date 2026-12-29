@@ -7,8 +7,9 @@
 ## Project Structure & Module Organization
 
 - `src/` is the heart of the SPA: `main.tsx` boots the Vite/React app, `App.tsx` is the top-level orchestrator (state, routing, auth), and `types/`, `data.ts`, and `assets/` host shared typings, seed data, and static assets.
-- `src/components/` holds extracted UI components (`Category`, `MovieCard`, `MovieGroup`, `Stats`, `TableOfContents`).
+- `src/components/` holds extracted UI components (`Header`, `Menu`, `Shelf`, `Section`, `VideoBox`, `FilmEntry`, `Toast`, `AuthModal`, `Drawings`).
 - `src/constants.ts`, `src/utils.ts`, and `src/api.ts` hold shared constants, helper functions, and API calls respectively.
+- `src/year.ts` turns `data.ts` into the shape the UI uses; `src/look.ts` picks each film's color and typeface by rule, so adding a year needs no design work. If a film has two nominees in one category, list its id twice in `nominees`.
 - `public/` mirrors Vite’s static directory, so place icons or manifest files here.
 - `scraping/` collects the backend helpers used to gather nominee data—treat it as a standalone utility space that complements the frontend dataset.
 - Global styles live in `src/index.css`; keep component-specific styles co-located with their React modules when practical.
