@@ -12,6 +12,7 @@ import AuthModal from "./components/AuthModal.tsx"
 import { Statuette } from "./components/Drawings.tsx"
 import FilmEntry from "./components/FilmEntry.tsx"
 import Header from "./components/Header.tsx"
+import { setAwardInUrl, takeLinkedAward } from "./awardLink.ts"
 import Menu from "./components/Menu.tsx"
 import Section from "./components/Section.tsx"
 import Shelf from "./components/Shelf.tsx"
@@ -25,12 +26,7 @@ import { useAccount } from "./useAccount.ts"
 import { useLooks } from "./useLooks.ts"
 import { useShelfTitles } from "./useShelfTitles.ts"
 import { useWatched } from "./useWatched.ts"
-import {
-    getAwardFromUrl,
-    plural,
-    prefersReducedMotion,
-    setAwardInUrl,
-} from "./utils.ts"
+import { plural, prefersReducedMotion } from "./utils.ts"
 import { countIn, getProgress, getYear, type Film } from "./year.ts"
 
 type AppProps = {
@@ -274,12 +270,13 @@ function App({ year: yearName = "2026" }: AppProps) {
         setTarget({ id, film })
     }
 
-    // Links can point at a category.
+    // Links can point at a category. There is nothing to scroll to until ready.
     const isReady = looks !== null
     useEffect(() => {
-        const id = getAwardFromUrl()
-        if (isReady && id) setTarget({ id })
-    }, [isReady, yearName])
+        if (!isReady) return
+        const id = takeLinkedAward()
+        if (id) setTarget({ id })
+    }, [isReady])
 
     useEffect(() => {
         if (year.hasWinners) return
