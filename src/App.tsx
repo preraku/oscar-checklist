@@ -1,530 +1,741 @@
 import {
-    useState,
-    useRef,
-    useEffect,
     useCallback,
-    useMemo,
+    useEffect,
     useLayoutEffect,
+    useMemo,
+    useRef,
+    useState,
+    type CSSProperties,
+    type ReactNode,
 } from "react"
-import { availableYears, filmData } from "./data.ts"
-import { API_URL, originalSongDisclaimers } from "./constants.ts"
-import { slugify, getAwardFromUrl, setAwardInUrl } from "./utils.ts"
-import { loadWatchedMovies, pushMoviesToBackend } from "./api.ts"
-import Category from "./components/Category.tsx"
-import MovieGroup from "./components/MovieGroup.tsx"
-import Stats from "./components/Stats.tsx"
-import TableOfContents from "./components/TableOfContents.tsx"
+import AuthModal from "./components/AuthModal.tsx"
+import { Statuette } from "./components/Drawings.tsx"
+import FilmEntry from "./components/FilmEntry.tsx"
+import Header from "./components/Header.tsx"
+import Menu from "./components/Menu.tsx"
+import Section from "./components/Section.tsx"
+import Shelf from "./components/Shelf.tsx"
+import Toast from "./components/Toast.tsx"
+import VideoBox from "./components/VideoBox.tsx"
+import { getCeremonyEdition } from "./constants.ts"
+import { fillRows, groupFilms, splitPile, type FilmSort } from "./groups.ts"
+import { CARPET, roomColor } from "./look.ts"
+import { landInPile, pointOut } from "./motion.ts"
+import { useAccount } from "./useAccount.ts"
+import { useLooks } from "./useLooks.ts"
+import { useShelfTitles } from "./useShelfTitles.ts"
+import { useWatched } from "./useWatched.ts"
+import {
+    getAwardFromUrl,
+    plural,
+    prefersReducedMotion,
+    setAwardInUrl,
+} from "./utils.ts"
+import { countIn, getProgress, getYear, type Film } from "./year.ts"
 
 type AppProps = {
     year?: string
 }
 
-function App({ year = "2026" }: AppProps) {
-    const { movies, awards, movieToNomsMap, totalNominations } = filmData[year]
-    const normalizedAwards = useMemo(
-        () =>
-            awards.map(award => ({
-                ...award,
-                nominees: Array.from(new Set(award.nominees)),
-            })),
-        [awards],
+type View = "category" | "film"
+
+type StatusFilter = "all" | "unwatched" | "watched" | "winners"
+
+type Notice =
+    | { kind: "marked"; film: Film; on: boolean; finished: string[] }
+    | { kind: "cleared"; films: number[] }
+
+const FILTERS: { id: StatusFilter; label: string }[] = [
+    { id: "all", label: "All" },
+    { id: "unwatched", label: "Not seen" },
+    { id: "watched", label: "Seen" },
+    { id: "winners", label: "Winners" },
+]
+
+const VIEWS: { id: View; label: string }[] = [
+    { id: "category", label: "By category" },
+    { id: "film", label: "By film" },
+]
+
+const SORTS: Record<FilmSort, { label: string; short: string }> = {
+    nominations: { label: "Most nominations", short: "Most noms" },
+    wins: { label: "Most wins", short: "Most wins" },
+    unwatched: { label: "Not seen first", short: "Unseen" },
+    title: { label: "A to Z", short: "A to Z" },
+}
+
+// Films with this many nominations make a scene when you mark them.
+const BIG_FILM = 5
+const MAX_ONE_COLUMN = 6
+
+const markedMessage = (
+    { film, on, finished }: Extract<Notice, { kind: "marked" }>,
+    totalNominations: number,
+) => {
+    if (!on) return `${film.title} is back on the shelf`
+    const parts = []
+    if (film.noms >= BIG_FILM) {
+        const share = Math.round((film.noms / totalNominations) * 100)
+        parts.push(
+            `${film.noms} nominations in one go. That’s ${share}% of the year.`,
+        )
+    }
+    if (finished.length) {
+        const names =
+            finished.length > 2
+                ? `${finished.length} categories`
+                : finished.join(" and ")
+        parts.push(`You’ve finished ${names}!`)
+    }
+    return (
+        parts.join(" ") ||
+        `${film.title}: ${plural(film.noms, "nomination")} down`
     )
-    const awardSections = useMemo(
-        () =>
-            normalizedAwards.map(award => ({
-                id: `award-${slugify(award.name)}`,
-                name: award.name,
-                count: award.nominees.length,
-            })),
-        [normalizedAwards],
-    )
-    const [watchedMovies, setWatchedMovies] = useState<Set<number>>(new Set())
-    const [nominationsCleared, setNominationsCleared] = useState(0)
-    const [token, setToken] = useState(localStorage.getItem("token") || "")
-    const [isLoginMode, setIsLoginMode] = useState(true)
-    const [error, setError] = useState("")
-    const [isScrolled, setIsScrolled] = useState(false)
-    const [isHydrating, setIsHydrating] = useState(true)
-    const divRef = useRef(null)
-    const [isAuthMenuOpen, setIsAuthMenuOpen] = useState(false)
-    const [isCopied, setIsCopied] = useState(false)
-    const [activeAwardId, setActiveAwardId] = useState(
-        awardSections[0]?.id ?? "",
-    )
-    const [isMobileView, setIsMobileView] = useState(() => {
-        if (typeof window === "undefined") return false
-        return window.innerWidth <= 960
+}
+
+function App({ year: yearName = "2026" }: AppProps) {
+    const year = getYear(yearName)
+    const looks = useLooks(year)
+    const { watched, load, toggle, replace, forget } = useWatched(yearName)
+    const account = useAccount({
+        onSignIn: load,
+        onSignUp: async () => {
+            replace([...watched])
+        },
+        onSignOut: forget,
     })
-    const [isTocOpen, setIsTocOpen] = useState(() => {
-        if (typeof window === "undefined") return true
-        return window.innerWidth > 960
-    })
-    const [viewMode, setViewMode] = useState<"category" | "movie">("category")
 
-    const movieGroups = useMemo(() => {
-        const groups = Array.from(movieToNomsMap.entries()).map(([movieId, nominations]) => {
-            const winnedCategories = new Set<string>()
-            normalizedAwards.forEach(award => {
-                if (nominations.includes(award.name)) {
-                    const w = award.winner
-                    if (Array.isArray(w) ? w.includes(movieId) : w === movieId) {
-                        winnedCategories.add(award.name)
-                    }
-                }
-            })
-            return { movieId, nominations, winnedCategories }
-        })
-        groups.sort((a, b) => {
-            if (b.nominations.length !== a.nominations.length) {
-                return b.nominations.length - a.nominations.length
-            }
-            return movies[a.movieId].title.localeCompare(movies[b.movieId].title)
-        })
-        return groups
-    }, [movieToNomsMap, normalizedAwards, movies])
+    const [view, setView] = useState<View>("category")
+    const [filter, setFilter] = useState<StatusFilter>("all")
+    const [sort, setSort] = useState<FilmSort>("nominations")
+    const [showTitles, toggleTitles] = useShelfTitles()
+    const [titlesFit, setTitlesFit] = useState(false)
 
-    const headerRef = useRef<HTMLDivElement | null>(null)
+    // Boxes only move once you've touched something, not while loading.
+    const [isLive, setIsLive] = useState(false)
+    const [notice, setNotice] = useState<Notice | null>(null)
+    const [isNoticeUp, setIsNoticeUp] = useState(false)
+    const noticeTimer = useRef<number>()
 
-    const WATCHED_MOVIES_KEY = `watchedMovies-${year}`
+    const progress = useMemo(() => getProgress(year, watched), [year, watched])
 
-    const pullWatchedMovies = useCallback(async () => {
-        setIsHydrating(true)
-        try {
-            const movies = await loadWatchedMovies(year)
-            setWatchedMovies(movies)
-            setNominationsCleared(
-                [...movies].reduce((acc, movieId) => {
-                    const nominations = movieToNomsMap.get(movieId)
-                    return nominations ? acc + nominations.length : acc
-                }, 0),
+    const announce = useCallback((next: Notice) => {
+        setNotice(next)
+        setIsNoticeUp(true)
+        clearTimeout(noticeTimer.current)
+        noticeTimer.current = window.setTimeout(
+            () => setIsNoticeUp(false),
+            next.kind === "cleared" ? 6000 : 2800,
+        )
+    }, [])
+    useEffect(() => () => clearTimeout(noticeTimer.current), [])
+    useEffect(() => setIsNoticeUp(false), [yearName])
+
+    const toggleFilm = useCallback(
+        (id: number) => {
+            const after = toggle(id)
+            const on = after.has(id)
+            const finished = year.categories.filter(
+                ({ filmIds }) =>
+                    on &&
+                    filmIds.includes(id) &&
+                    filmIds.every(filmId => after.has(filmId)),
             )
-        } finally {
-            setIsHydrating(false)
-        }
-    }, [movieToNomsMap, year])
+            setIsLive(true)
+            announce({
+                kind: "marked",
+                film: year.films[id],
+                on,
+                finished: finished.map(({ name }) => name),
+            })
+        },
+        [announce, toggle, year],
+    )
 
-    useEffect(() => {
-        pullWatchedMovies()
-    }, [pullWatchedMovies])
+    const reset = () => {
+        announce({ kind: "cleared", films: [...watched] })
+        replace([])
+    }
 
+    const undoReset = () => {
+        if (notice?.kind === "cleared") replace(notice.films)
+        setIsNoticeUp(false)
+    }
+
+    const justMarked =
+        isNoticeUp && notice?.kind === "marked" && notice.on
+            ? notice.film.id
+            : null
+
+    // After the page has settled into its new shape, drop the big film in.
     useLayoutEffect(() => {
-        const setHeaderHeight = () => {
-            const height = headerRef.current?.offsetHeight ?? 0
-            document.documentElement.style.setProperty(
-                "--header-height",
-                `${height}px`,
-            )
-        }
-
-        setHeaderHeight()
-        window.addEventListener("resize", setHeaderHeight)
-        return () => window.removeEventListener("resize", setHeaderHeight)
-    }, [])
-
-    useEffect(() => {
-        const handleResize = () => {
-            const mobile = window.innerWidth <= 960
-            setIsMobileView(mobile)
-            if (mobile && isTocOpen) {
-                setIsTocOpen(false)
-            }
-        }
-
-        window.addEventListener("resize", handleResize)
-        return () => window.removeEventListener("resize", handleResize)
-    }, [isTocOpen])
-
-    useEffect(() => {
-        if (!awardSections.length) return
-        const observer = new IntersectionObserver(
-            entries => {
-                entries.forEach(entry => {
-                    if (entry.isIntersecting) {
-                        setActiveAwardId(entry.target.id)
-                    }
-                })
-            },
-            {
-                rootMargin: "0px 0px -40% 0px",
-                threshold: [0],
-            },
-        )
-
-        awardSections.forEach(section => {
-            const element = document.getElementById(section.id)
-            if (element) observer.observe(element)
+        if (notice?.kind !== "marked" || !notice.on) return
+        const { id, noms } = notice.film
+        if (noms < BIG_FILM) return
+        document.querySelectorAll(`main [data-film="${id}"]`).forEach(box => {
+            // A finished category does its own dance.
+            if (!box.closest(".wave")) landInPile(box, noms)
         })
+    }, [notice])
 
-        return () => observer.disconnect()
-    }, [awardSections])
-
+    // Give the finished box time to land before the panel moves on.
+    const [settled, setSettled] = useState({ yearName, watched })
     useEffect(() => {
-        if (!awardSections.length) return
-        const awardFromUrl = getAwardFromUrl()
-        if (!awardFromUrl) {
-            setActiveAwardId(awardSections[0].id)
-            return
-        }
-        const target = document.getElementById(awardFromUrl)
-        if (target) {
-            setActiveAwardId(awardFromUrl)
-            target.scrollIntoView({ behavior: "smooth", block: "start" })
-            return
-        }
-        setActiveAwardId(awardSections[0].id)
-    }, [awardSections])
-
-    useEffect(() => {
-        const currentDiv = divRef.current
-        const observer = new IntersectionObserver(
-            ([entry]) => {
-                setIsScrolled(!entry.isIntersecting)
-            },
-            { threshold: 0 },
+        const timer = window.setTimeout(
+            () => setSettled({ yearName, watched }),
+            isLive ? 900 : 0,
         )
+        return () => clearTimeout(timer)
+    }, [yearName, watched, isLive])
+    const upNext = useMemo(() => {
+        const seen = settled.yearName === yearName ? settled.watched : watched
+        return year.films
+            .filter(film => !seen.has(film.id))
+            .sort((a, b) => b.noms - a.noms)
+            .slice(0, 3)
+    }, [settled, watched, year, yearName])
 
-        if (currentDiv) {
-            observer.observe(currentDiv)
-        }
-
-        return () => {
-            if (currentDiv) {
-                observer.unobserve(currentDiv)
-            }
-        }
-    }, [])
-
+    // Moving around the page
+    const [target, setTarget] = useState<{ id: string; film?: number }>()
     useEffect(() => {
-        document.documentElement.style.setProperty(
-            "--floating-stats-offset",
-            isScrolled ? "64px" : "0px",
-        )
-    }, [isScrolled])
-
-    const toggleWatchedMovie = (id: number) => {
-        setWatchedMovies(prev => {
-            const newWatchedMovies = new Set(prev)
-            if (newWatchedMovies.has(id)) {
-                newWatchedMovies.delete(id)
-                setNominationsCleared(
-                    nominationsCleared -
-                        (movieToNomsMap.get(id)?.length ?? 0),
-                )
-            } else {
-                newWatchedMovies.add(id)
-                setNominationsCleared(
-                    nominationsCleared +
-                        (movieToNomsMap.get(id)?.length ?? 0),
-                )
-            }
-            localStorage.setItem(
-                WATCHED_MOVIES_KEY,
-                JSON.stringify([...newWatchedMovies]),
-            )
-            pushMoviesToBackend([...newWatchedMovies], year)
-            return newWatchedMovies
-        })
-    }
-
-    const clearWatched = () => {
-        setWatchedMovies(new Set())
-        setNominationsCleared(0)
-        localStorage.setItem(WATCHED_MOVIES_KEY, JSON.stringify([]))
-        pushMoviesToBackend([], year)
-    }
-
-    const timeoutId = useRef<number | null>(null)
-    const share = async () => {
-        const baseUrl = window.location.origin + window.location.pathname
-        const normalizedBaseUrl = baseUrl.endsWith("/") ? baseUrl : `${baseUrl}/`
-        const url = `${normalizedBaseUrl}#/years/${year}`
-        const text =
-            `I've watched ${watchedMovies.size}/${movies.length} movies and ${nominationsCleared}/${totalNominations} nominations for the ${year} Oscars.\n` +
-            `How about you? ${url}`
-
-        navigator.clipboard.writeText(text)
-        setIsCopied(true)
-
-        if (timeoutId.current !== null) {
-            clearTimeout(timeoutId.current)
-        }
-        timeoutId.current = window.setTimeout(() => {
-            setIsCopied(false)
-        }, 3000)
-    }
-
-    const handleAuth = async (e: React.FormEvent<HTMLFormElement>) => {
-        e.preventDefault()
-        const formData = new FormData(e.target as HTMLFormElement)
-        const username = formData.get("username")
-        const password = formData.get("password")
-
-        try {
-            const endpoint = isLoginMode ? "/auth/login" : "/auth/signup"
-            const response = await fetch(`${API_URL}${endpoint}`, {
-                method: "POST",
-                headers: {
-                    "Content-Type": "application/json",
-                },
-                body: JSON.stringify({ username, password }),
-            })
-            const data = await response.json()
-
-            if (response.ok) {
-                setToken(data.token)
-                localStorage.setItem("username", username as string)
-                localStorage.setItem("token", data.token)
-                setError("")
-
-                if (isLoginMode) {
-                    await pullWatchedMovies()
-                } else {
-                    await pushMoviesToBackend([...watchedMovies], year)
-                }
-            } else {
-                setError(data.message || "Authentication failed")
-            }
-        } catch {
-            setError("Network error occurred")
-        }
-    }
-
-    const handleLogout = () => {
-        setToken("")
-        setError("")
-        localStorage.removeItem("username")
-        localStorage.removeItem("token")
-        clearWatched()
-        setIsAuthMenuOpen(false)
-    }
-
-    const jumpToAward = (id: string) => {
-        const target = document.getElementById(id)
         if (!target) return
-        target.scrollIntoView({ behavior: "smooth", block: "start" })
-        setActiveAwardId(id)
-        setAwardInUrl(id)
-        if (isMobileView) {
-            setIsTocOpen(false)
+        const section = document.getElementById(target.id)
+        if (!section) return
+        const isFar = target.film !== undefined || prefersReducedMotion()
+        section.scrollIntoView({ behavior: isFar ? "auto" : "smooth" })
+        const box = section.querySelector<HTMLElement>(
+            `[data-film="${target.film}"]`,
+        )
+        if (box) {
+            box.focus({ preventScroll: true })
+            pointOut(box)
         }
+    }, [target])
+
+    const passes = useCallback(
+        (id: number, isWinner: boolean) =>
+            filter === "all" ||
+            (filter === "watched" && watched.has(id)) ||
+            (filter === "unwatched" && !watched.has(id)) ||
+            (filter === "winners" && isWinner),
+        [filter, watched],
+    )
+    const onShelf = useMemo(() => {
+        if (filter === "all") return undefined
+        const films = year.films.filter(({ id, wins }) => passes(id, wins > 0))
+        return {
+            name: FILTERS.find(({ id }) => id === filter)!.label,
+            ids: new Set(films.map(({ id }) => id)),
+        }
+    }, [filter, passes, year])
+
+    // Filtering changes the height of everything, so if you've scrolled into the
+    // list, come back to the category you were reading, or the next one left.
+    // Trying several filters in a row keeps the place you started from.
+    const place = useRef<{ ids: string[]; scrollY?: number } | null>(null)
+    const changeFilter = (next: StatusFilter) => {
+        const main = document.querySelector("main")
+        const bar = document.querySelector("nav")?.offsetHeight ?? 0
+        if (!main || Math.round(main.getBoundingClientRect().top) >= bar) {
+            place.current = null
+        } else if (place.current?.scrollY !== window.scrollY) {
+            const sections = [...main.querySelectorAll("section[id]")]
+            const current = sections.find(
+                section => section.getBoundingClientRect().bottom > bar + 1,
+            )
+            const ids =
+                view === "category"
+                    ? year.categories.map(({ id }) => id)
+                    : sections.map(({ id }) => id)
+            place.current = current
+                ? { ids: ids.slice(ids.indexOf(current.id)) }
+                : null
+        }
+        setFilter(next)
+    }
+    useLayoutEffect(() => {
+        if (!place.current) return
+        const id = place.current.ids.find(id => document.getElementById(id))
+        const section = id
+            ? document.getElementById(id)
+            : document.querySelector("main")
+        section?.scrollIntoView({ behavior: "instant" })
+        place.current.scrollY = window.scrollY
+    }, [filter])
+
+    const openCategory = (id: string, film?: number) => {
+        const category = year.categories.find(c => c.id === id)
+        if (!category) return
+        const wanted = film === undefined ? category.filmIds : [film]
+        if (!wanted.some(f => passes(f, category.winners.includes(f))))
+            setFilter("all")
+        setView("category")
+        setAwardInUrl(id)
+        setTarget({ id, film })
     }
 
-    const toggleToc = () => setIsTocOpen(prev => !prev)
-    const handleYearSelect = (selectedYear: string) => {
-        if (selectedYear === year) return
-        window.location.hash = `/years/${selectedYear}`
+    // Links can point at a category.
+    const isReady = looks !== null
+    useEffect(() => {
+        const id = getAwardFromUrl()
+        if (isReady && id) setTarget({ id })
+    }, [isReady, yearName])
+
+    useEffect(() => {
+        if (year.hasWinners) return
+        setFilter(current => (current === "winners" ? "all" : current))
+        setSort(current => (current === "wins" ? "nominations" : current))
+    }, [year])
+
+    const shareText = () => {
+        const { origin, pathname } = window.location
+        const url = `${origin}${pathname.replace(/\/?$/, "/")}#/years/${yearName}`
+        const winners = year.hasWinners
+            ? ` (${progress.winningFilmsSeen}/${progress.winningFilms} winning films, ${progress.awardsSeen}/${progress.awardsGiven} winning awards)`
+            : ""
+        return (
+            `I've watched ${progress.seen}/${year.films.length} movies and ${progress.nominationsSeen}/${year.totalNominations} nominations${winners} for the ${yearName} Oscars.\n` +
+            `How about you? ${url}`
+        )
     }
 
-    const headerButtonClass =
-        "rounded-xl border border-border bg-card px-4 py-2 text-sm font-semibold text-ink shadow-btn transition duration-200 ease-out hover:-translate-y-0.5 hover:border-accent hover:shadow-btn-hover"
+    // Measuring titles before the typefaces arrive would size them all wrong.
+    if (!looks) return <div className="page" aria-busy="true" />
+
+    const entry = (film: Film, index: number, brief = false) => (
+        <FilmEntry
+            key={film.id}
+            film={film}
+            look={looks.get(film.id)!}
+            year={yearName}
+            categories={year.categoriesOf.get(film.id) ?? []}
+            seen={watched.has(film.id)}
+            index={index}
+            brief={brief}
+            onToggle={toggleFilm}
+            onOpenCategory={openCategory}
+        />
+    )
+
+    type Block = {
+        key: string
+        span: number
+        render: (spans: [number, number]) => ReactNode
+    }
+
+    const categoryBlocks = (): Block[] =>
+        year.categories.flatMap((category, index) => {
+            const { id, name, winners, credits } = category
+            const visible = category.filmIds
+                .filter(film => passes(film, winners.includes(film)))
+                .map(film => year.films[film])
+            if (!visible.length) return []
+
+            // Winner on top, and the heaviest boxes at the bottom of the pile.
+            const isWinner = (film: Film) => winners.includes(film.id)
+            const stacked = [
+                ...visible.filter(isWinner),
+                ...visible
+                    .filter(film => !isWinner(film))
+                    .sort((a, b) => a.noms - b.noms),
+            ]
+            const isTwo = stacked.length > MAX_ONE_COLUMN
+            const pile = (films: Film[], isFirst: boolean) => [
+                isFirst && stacked.some(isWinner) && (
+                    <li key="winner" className="top">
+                        {stacked.filter(isWinner).map(film => (
+                            <Statuette key={film.id} />
+                        ))}
+                    </li>
+                ),
+                ...films.map((film, i) => {
+                    const gold = isWinner(film)
+                    const credit =
+                        (gold && category.winnerCredit) || credits[film.id]
+                    return (
+                        <li key={film.id} style={{ "--i": i } as CSSProperties}>
+                            <VideoBox
+                                film={film}
+                                look={looks.get(film.id)!}
+                                year={yearName}
+                                seen={watched.has(film.id)}
+                                index={i}
+                                detail={
+                                    gold
+                                        ? ["Winner", credit]
+                                              .filter(Boolean)
+                                              .join(", ")
+                                        : credit
+                                }
+                                gold={gold}
+                                onToggle={toggleFilm}
+                            />
+                        </li>
+                    )
+                }),
+            ]
+            return {
+                key: id,
+                span: isTwo ? 2 : 1,
+                render: spans => (
+                    <Section
+                        key={id}
+                        id={id}
+                        name={name}
+                        index={index}
+                        seen={countIn(category, film => watched.has(film))}
+                        total={countIn(category, () => true)}
+                        spans={spans}
+                        justFinished={
+                            justMarked !== null &&
+                            category.filmIds.includes(justMarked)
+                        }
+                        piles={
+                            isTwo
+                                ? [
+                                      pile(
+                                          stacked.filter((_, i) => i % 2 === 0),
+                                          true,
+                                      ),
+                                      pile(
+                                          stacked.filter((_, i) => i % 2 === 1),
+                                          false,
+                                      ),
+                                  ]
+                                : [pile(stacked, true)]
+                        }
+                    />
+                ),
+            }
+        })
+
+    const filmGroups =
+        view === "film"
+            ? groupFilms(
+                  year.films.filter(film => passes(film.id, film.wins > 0)),
+                  sort,
+                  watched,
+              )
+            : []
+
+    const filmBlocks = (): Block[] =>
+        filmGroups.map(({ id, name, films, wide }, index) => {
+            const pile = (list: Film[]) => list.map((film, i) => entry(film, i))
+            return {
+                key: id,
+                span: wide ? 2 : 1,
+                render: spans => (
+                    <Section
+                        key={id}
+                        id={id}
+                        name={name}
+                        index={index}
+                        seen={films.filter(film => watched.has(film.id)).length}
+                        total={films.length}
+                        spans={spans}
+                        justFinished={films.some(({ id }) => id === justMarked)}
+                        piles={
+                            wide ? splitPile(films).map(pile) : [pile(films)]
+                        }
+                    />
+                ),
+            }
+        })
+
+    const nextBlock: Block = {
+        key: "next",
+        span: 1,
+        render: spans => (
+            <section
+                key="next"
+                className="bay next"
+                style={{ "--s3": spans[0], "--s2": spans[1] } as CSSProperties}
+            >
+                <div className="pitch">
+                    {upNext.length > 0 ? (
+                        <>
+                            <h2>
+                                Biggest {upNext.length > 1 ? "films" : "film"}{" "}
+                                you haven’t seen
+                            </h2>
+                            <p>
+                                {upNext.length > 1
+                                    ? "Watch these and you’d knock"
+                                    : "Watch it and you’d knock"}{" "}
+                                out another{" "}
+                                {plural(
+                                    upNext.reduce((n, f) => n + f.noms, 0),
+                                    "nomination",
+                                )}
+                                .
+                            </p>
+                        </>
+                    ) : (
+                        <h2>That’s every film. Go to bed.</h2>
+                    )}
+                </div>
+                {upNext.length > 0 && (
+                    <div className="piles">
+                        <ul>
+                            {upNext.map((film, i) =>
+                                entry(film, i, view === "film"),
+                            )}
+                        </ul>
+                    </div>
+                )}
+            </section>
+        ),
+    }
+
+    const emptyBlock: Block = {
+        key: "empty",
+        span: 2,
+        render: spans => (
+            <section
+                key="empty"
+                className="bay"
+                style={
+                    {
+                        "--room": roomColor(0),
+                        "--s3": spans[0],
+                        "--s2": spans[1],
+                    } as CSSProperties
+                }
+            >
+                <div className="pitch">
+                    <h2>
+                        {filter === "watched"
+                            ? "Nothing marked yet"
+                            : "Nothing left to see"}
+                    </h2>
+                    <p>
+                        {filter === "watched"
+                            ? "Press a film when you’ve seen it and it’ll show up here."
+                            : `You’ve seen every film nominated in ${yearName}.`}
+                    </p>
+                    <button type="button" onClick={() => setFilter("all")}>
+                        Show every film
+                    </button>
+                </div>
+            </section>
+        ),
+    }
+
+    const found = view === "category" ? categoryBlocks() : filmBlocks()
+    const blocks = found.length ? found : [emptyBlock]
+    blocks.splice(view === "film" ? 1 : blocks.length, 0, nextBlock)
+    const wanted = blocks.map(({ span }) => span)
+    const threes = fillRows(wanted, 3)
+    const twos = fillRows(wanted, 2)
+
+    const filters = FILTERS.filter(
+        ({ id }) => id !== "winners" || year.hasWinners,
+    )
+    const places = view === "category" ? year.categories : filmGroups
 
     return (
-        <div className="mx-auto flex w-full max-w-[1280px] flex-col gap-6 px-4 py-6 text-left sm:px-6">
-            <header
-                className="flex flex-col gap-3 border-b-2 border-accent pb-6"
-                ref={headerRef}
-            >
-                <h1 className="m-0 text-[clamp(2.2rem,3vw,3rem)]">
-                    Oscars Checklist
-                </h1>
-                <div className="flex flex-wrap items-center gap-3">
-                    {token ? (
-                        <button className={headerButtonClass} onClick={handleLogout}>
-                            Logout
-                        </button>
-                    ) : (
+        <div
+            className={`page ${isLive ? "live" : ""}`}
+            style={{ "--carpet": CARPET } as CSSProperties}
+        >
+            <header>
+                <Header
+                    year={year}
+                    progress={progress}
+                    isSignedIn={account.isSignedIn}
+                    username={account.username}
+                    onSignIn={account.open}
+                    onSignOut={account.signOut}
+                    onYear={next => {
+                        window.location.hash = next
+                            ? `/years/${next}`
+                            : "/years"
+                    }}
+                    onReset={reset}
+                    shareText={shareText}
+                >
+                    {titlesFit && (
                         <button
-                            className={headerButtonClass}
-                            onClick={() => setIsAuthMenuOpen(!isAuthMenuOpen)}
+                            type="button"
+                            aria-expanded={showTitles}
+                            onClick={toggleTitles}
                         >
-                            Login to Save
+                            {showTitles ? "Hide titles" : "Show titles"}
                         </button>
                     )}
-                    <label
-                        className={`${headerButtonClass} inline-flex items-center cursor-pointer`}
-                    >
-                        Year:
-                        <select
-                            value={year}
-                            onChange={event => handleYearSelect(event.target.value)}
-                            aria-label="Select awards year"
-                            className="ml-2 bg-transparent text-ink focus:outline-none"
-                        >
-                            {availableYears.map(availableYear => (
-                                <option key={availableYear} value={availableYear}>
-                                    {availableYear}
-                                </option>
-                            ))}
-                        </select>
-                    </label>
-                    <button
-                        className={headerButtonClass}
-                        onClick={() => setViewMode(viewMode === "category" ? "movie" : "category")}
-                    >
-                        {viewMode === "category" ? "By Movie" : "By Category"}
-                    </button>
-                    {viewMode === "category" && (
-                        <button className={headerButtonClass} onClick={toggleToc}>
-                            {isTocOpen ? "Hide Awards List" : "Show Awards List"}
-                        </button>
-                    )}
-                    <button className={headerButtonClass} onClick={clearWatched}>
-                        Reset
-                    </button>
-                    <button className={headerButtonClass} onClick={share}>
-                        {isCopied ? "Copied! ✅" : "Share!"}
-                    </button>
-                </div>
+                </Header>
+                <Shelf
+                    year={year}
+                    looks={looks}
+                    watched={watched}
+                    showTitles={showTitles}
+                    only={onShelf}
+                    onFit={setTitlesFit}
+                    onToggle={toggleFilm}
+                />
             </header>
 
-            {isAuthMenuOpen && !token && (
-                <div className="fixed inset-0 z-[999] flex items-center justify-center bg-[rgba(18,12,8,0.55)] px-4 dark:bg-[rgba(6,4,2,0.7)]">
-                    <div className="relative w-full max-w-[420px] rounded-[20px] border border-border bg-card p-8 shadow-modal dark:shadow-modal-dark">
+            <nav aria-label="Checklist">
+                {/* Buttons where there's room, small menus on a phone. */}
+                <div className="views" role="group" aria-label="Group by">
+                    {VIEWS.map(({ id, label }) => (
                         <button
-                            className="absolute right-4 top-4 rounded-full p-2 text-xl text-ink transition hover:text-accent"
-                            onClick={() => setIsAuthMenuOpen(false)}
+                            key={id}
+                            type="button"
+                            aria-pressed={view === id}
+                            onClick={() => setView(id)}
                         >
-                            ×
+                            {label}
                         </button>
-                        <h2 className="mb-4 text-2xl">
-                            {isLoginMode ? "Login" : "Sign Up"}
-                        </h2>
-                        {error && (
-                            <p className="mb-4 text-center text-sm text-[#c43f2b] dark:text-[#ff9b87]">
-                                {error}
-                            </p>
-                        )}
-                        <form onSubmit={handleAuth} id="auth-form" className="flex flex-col gap-4">
-                            <input
-                                type="text"
-                                id="username"
-                                name="username"
-                                autoComplete="username"
-                                autoCapitalize="none"
-                                placeholder="Username"
-                                required
-                                className="rounded-xl border border-border-strong bg-input-bg px-4 py-3 text-sm text-ink"
-                            />
-                            <input
-                                type="password"
-                                id="password"
-                                name="password"
-                                placeholder="Password"
-                                autoComplete={
-                                    isLoginMode
-                                        ? "current-password"
-                                        : "new-password"
-                                }
-                                required
-                                className="rounded-xl border border-border-strong bg-input-bg px-4 py-3 text-sm text-ink"
-                            />
-                            <button
-                                type="submit"
-                                form="auth-form"
-                                className="rounded-xl border border-border bg-card px-4 py-3 text-sm font-semibold text-ink shadow-btn transition hover:-translate-y-0.5 hover:border-accent"
-                            >
-                                {isLoginMode ? "Login" : "Sign Up"}
-                            </button>
-                        </form>
-                        <button
-                            onClick={() => setIsLoginMode(!isLoginMode)}
-                            className="mt-4 w-full text-sm font-medium text-[#2e6f78] transition hover:text-accent dark:text-[#8ec7cf]"
-                        >
-                            {isLoginMode
-                                ? "Need an account? Sign up"
-                                : "Have an account? Login"}
-                        </button>
-                    </div>
+                    ))}
                 </div>
+                <Menu
+                    className="compact"
+                    icon="view"
+                    name="Group by"
+                    label={VIEWS.find(({ id }) => id === view)!.label}
+                    value={view}
+                    onChange={value => setView(value as View)}
+                >
+                    {VIEWS.map(({ id, label }) => (
+                        <option key={id} value={id}>
+                            {label}
+                        </option>
+                    ))}
+                </Menu>
+                <div className="filters" role="group" aria-label="Show">
+                    {filters.map(({ id, label }) => (
+                        <button
+                            key={id}
+                            type="button"
+                            aria-pressed={filter === id}
+                            onClick={() => changeFilter(id)}
+                        >
+                            {label}
+                        </button>
+                    ))}
+                </div>
+                <Menu
+                    className="compact"
+                    icon="filter"
+                    name="Show"
+                    label={FILTERS.find(({ id }) => id === filter)!.label}
+                    value={filter}
+                    onChange={value => changeFilter(value as StatusFilter)}
+                >
+                    {filters.map(({ id, label }) => (
+                        <option key={id} value={id}>
+                            {label}
+                        </option>
+                    ))}
+                </Menu>
+                {view === "film" && (
+                    <Menu
+                        className="sort"
+                        icon="sort"
+                        name="Sort films"
+                        label={SORTS[sort].label}
+                        shortLabel={SORTS[sort].short}
+                        value={sort}
+                        onChange={value => setSort(value as FilmSort)}
+                    >
+                        {Object.entries(SORTS)
+                            .filter(([id]) => id !== "wins" || year.hasWinners)
+                            .map(([id, { label }]) => (
+                                <option key={id} value={id}>
+                                    {label}
+                                </option>
+                            ))}
+                    </Menu>
+                )}
+                <Menu
+                    className={`jump ${view}`}
+                    name="Jump to"
+                    label="Jump to…"
+                    shortLabel="Jump to"
+                    value=""
+                    onChange={id =>
+                        view === "category"
+                            ? openCategory(id)
+                            : setTarget({ id })
+                    }
+                >
+                    <option value="" disabled>
+                        Jump to…
+                    </option>
+                    {places.map(({ id, name }) => (
+                        <option key={id} value={id}>
+                            {name}
+                        </option>
+                    ))}
+                </Menu>
+            </nav>
+
+            <main className="bays">
+                {blocks.map((block, i) => block.render([threes[i], twos[i]]))}
+            </main>
+
+            <footer>
+                <span>{getCeremonyEdition(yearName)}</span>
+                <a href="#/years">Every year</a>
+                <a
+                    href="https://github.com/preraku/oscar-checklist"
+                    target="_blank"
+                    rel="noreferrer"
+                >
+                    Code on GitHub
+                </a>
+                {/* On phones, Reset lives down here instead of the header. */}
+                {progress.seen > 0 && (
+                    <button type="button" className="reset" onClick={reset}>
+                        Reset {yearName}
+                    </button>
+                )}
+            </footer>
+
+            {account.isOpen && !account.isSignedIn && (
+                <AuthModal
+                    isLoginMode={account.isLoginMode}
+                    error={account.error}
+                    onToggleMode={account.toggleMode}
+                    onClose={account.close}
+                    onSubmit={account.submit}
+                />
             )}
 
-            <div
-                className={`grid gap-5 ${
-                    isTocOpen && viewMode === "category"
-                        ? "grid-cols-[minmax(240px,280px)_1fr]"
-                        : "grid-cols-1"
-                } max-[960px]:grid-cols-1`}
+            <Toast
+                isUp={isNoticeUp}
+                big={
+                    notice?.kind === "marked" &&
+                    notice.on &&
+                    notice.film.noms >= BIG_FILM &&
+                    year.films[notice.film.id] === notice.film
+                        ? {
+                              year: yearName,
+                              filmId: notice.film.id,
+                              look: looks.get(notice.film.id)!,
+                          }
+                        : undefined
+                }
             >
-                {isTocOpen && viewMode === "category" && (
-                    <TableOfContents
-                        awards={awardSections}
-                        activeAwardId={activeAwardId}
-                        onJump={jumpToAward}
-                        onClose={() => setIsTocOpen(false)}
-                        showCloseButton={isMobileView}
-                    />
+                {notice?.kind === "marked" && (
+                    <span>{markedMessage(notice, year.totalNominations)}</span>
                 )}
-                <main className="flex flex-col gap-6">
-                    <Stats
-                        moviesCount={movies.length}
-                        awards={normalizedAwards}
-                        totalNominations={totalNominations}
-                        watchedMovies={watchedMovies}
-                        nominationsCleared={nominationsCleared}
-                        isScrolled={isScrolled}
-                        divRef={divRef}
-                        suppressConfetti={isHydrating}
-                    />
-                    {viewMode === "category" ? (
-                        <div className="flex flex-col gap-6">
-                            {normalizedAwards.map((award, index) => {
-                                const section = awardSections[index]
-                                return (
-                                    <Category
-                                        key={section.id}
-                                        id={section.id}
-                                        name={award.name}
-                                        nominees={award.nominees}
-                                        winner={award.winner}
-                                        movies={movies}
-                                        watchedMovies={watchedMovies}
-                                        toggleWatchedMovie={toggleWatchedMovie}
-                                    />
-                                )
-                            })}
-                        </div>
-                    ) : (
-                        <div className="flex flex-col gap-6 divide-y-2 divide-[#d8c9b0] dark:divide-[#4a3d2e]">
-                            {movieGroups.map(({ movieId, nominations, winnedCategories }) => (
-                                <MovieGroup
-                                    key={movieId}
-                                    movieId={movieId}
-                                    nominations={nominations}
-                                    winnedCategories={winnedCategories}
-                                    movies={movies}
-                                    watchedMovies={watchedMovies}
-                                    toggleWatchedMovie={toggleWatchedMovie}
-                                />
-                            ))}
-                        </div>
-                    )}
-                    {originalSongDisclaimers[year] && (
-                        <p className="m-0 text-sm text-muted">
-                            *{originalSongDisclaimers[year]}
-                        </p>
-                    )}
-                    <footer className="text-center">
-                        <a
-                            href="https://github.com/preraku/oscar-checklist"
-                            target="_blank"
-                            rel="noreferrer"
+                {notice?.kind === "cleared" && (
+                    <>
+                        <span>
+                            Cleared {plural(notice.films.length, "film")}
+                        </span>
+                        <button
+                            type="button"
+                            onClick={undoReset}
+                            tabIndex={isNoticeUp ? 0 : -1}
                         >
-                            <img
-                                src="https://img.shields.io/badge/View%20on%20GitHub-goldenrod?&logo=github&"
-                                alt="View on GitHub"
-                            />
-                        </a>
-                    </footer>
-                </main>
-            </div>
-            {!isTocOpen && viewMode === "category" && (
-                <button
-                    className="fixed bottom-4 right-4 z-[997] inline-flex items-center rounded-full border border-accent bg-card px-4 py-2 text-sm font-semibold text-ink shadow-fab transition hover:-translate-y-0.5 hover:border-accent-ink max-[960px]:inline-flex min-[961px]:hidden"
-                    onClick={() => setIsTocOpen(true)}
-                >
-                    Awards
-                </button>
-            )}
+                            Undo
+                        </button>
+                    </>
+                )}
+            </Toast>
         </div>
     )
 }

@@ -1,8 +1,26 @@
 // const API_URL = "http://localhost:8787"
 export const API_URL = "https://my-app.preraku.workers.dev"
-export const OSCAR_ICON_URL = `${import.meta.env.BASE_URL}oscar_gold.svg`
 
-export const originalSongDisclaimers: Record<string, string> = {
-    2024: "Barbie has two nominations for Best Original Song. They have been combined here and are counting as one nomination.",
-    2025: "Emilia Pérez has two nominations for Best Original Song. They have been combined here and are counting as one nomination.",
+const getOrdinal = (n: number): string => {
+    const mod100 = n % 100
+    if (mod100 >= 11 && mod100 <= 13) return `${n}th`
+    switch (n % 10) {
+        case 1:
+            return `${n}st`
+        case 2:
+            return `${n}nd`
+        case 3:
+            return `${n}rd`
+        default:
+            return `${n}th`
+    }
+}
+
+export const getCeremonyEdition = (year: string): string => {
+    const numericYear = Number(year)
+    if (!Number.isFinite(numericYear) || numericYear < 1929) {
+        return `${year} Academy Awards`
+    }
+    const edition = numericYear - 1928
+    return `${getOrdinal(edition)} Academy Awards`
 }
