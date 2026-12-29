@@ -66,7 +66,8 @@ const swipedRow = (nominations: number[], visible: number) => {
 }
 
 /**
- * Packs the films in `shown`, a subset of `nominations` when a filter is on.
+ * Packs the films in `shown`, a subset of `nominations` when a filter is on,
+ * with both in shelf order.
  * A filter takes boxes off the shelves but never changes the size of a box or
  * the number of shelves, so the controls below don't move as you press them.
  */
