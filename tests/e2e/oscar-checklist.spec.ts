@@ -190,6 +190,32 @@ test("filters and sorts films", async ({ page }) => {
     ).toBeVisible()
 })
 
+test("more nominations make a wider box on the shelf", async ({ page }) => {
+    // One film with many nominations, one with a few, one with a single one.
+    const films = {
+        2024: ["Oppenheimer", "Napoleon", "Elemental"],
+        2025: ["Emilia Pérez", "Nosferatu", "Yuck!"],
+        2026: ["Sinners", "Bugonia", "Elio"],
+    }
+    for (const [year, titles] of Object.entries(films)) {
+        await page.goto(pathFor(year))
+        const shelf = page.getByRole("group", { name: /Wider means/ })
+        for (const filter of ["All", "Not seen"]) {
+            await page
+                .getByRole("button", { name: filter, exact: true })
+                .click()
+            const widths = []
+            for (const title of titles) {
+                const spine = shelf.getByRole("button", { name: title })
+                widths.push((await spine.boundingBox())?.width ?? 0)
+            }
+            const [many, few, one] = widths
+            expect(many).toBeGreaterThan(few)
+            expect(few).toBeGreaterThan(one)
+        }
+    }
+})
+
 test("filtering keeps your place in the list", async ({ page }) => {
     await page.goto(BASE_PATH)
     await box(page, /^Sinners/).click()

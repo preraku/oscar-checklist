@@ -57,23 +57,25 @@ const Shelf = ({
     // Shuffled, but the same way every time. When only the start of the shelf
     // can be seen, the films you've marked go there.
     const seenFirst = phone && !onToggle ? watched : null
-    const films = useMemo(() => {
+    const everyFilm = useMemo(() => {
         const place = ({ id }: Film) =>
             ((id * 13) % year.films.length) +
             (seenFirst && !seenFirst.has(id) ? year.films.length : 0)
-        return year.films
-            .filter(film => !only || only.ids.has(film.id))
-            .sort((a, b) => place(a) - place(b))
-    }, [year, seenFirst, only])
+        return [...year.films].sort((a, b) => place(a) - place(b))
+    }, [year, seenFirst])
+    const films = useMemo(
+        () => everyFilm.filter(film => !only || only.ids.has(film.id)),
+        [everyFilm, only],
+    )
     const { rows, tall, titlesFit } = useMemo(
         () =>
             packShelf(
-                year.films.map(film => film.noms),
+                everyFilm.map(film => film.noms),
                 films.map(film => film.noms),
                 width,
                 { phone, showTitles },
             ),
-        [year, films, width, phone, showTitles],
+        [everyFilm, films, width, phone, showTitles],
     )
 
     useEffect(() => onFit?.(titlesFit), [onFit, titlesFit])
