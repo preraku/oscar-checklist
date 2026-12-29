@@ -34,7 +34,8 @@ type Face = keyof typeof FACES
 
 // Optional. Colors in film id order, picked to suit each poster.
 const PAPERS_BY_YEAR: Record<string, string> = {
-    2025: "sky red rose wine olive rose green olive peach wine sky navy wine peach rose teal lilac red peach rose plum teal rose navy red teal green wine green olive rose rose sky rose peach plum olive red red teal navy peach wine olive plum peach olive wine lilac red",
+    2024: "olive sky rose red wine navy peach teal lilac green teal teal plum olive peach teal sky red navy plum sky red rose plum teal navy rose olive olive wine teal sky red red sky plum peach navy rose green olive lilac sky red navy teal peach rose wine green peach navy teal",
+    2025: "sky red rose wine olive rose green olive peach wine sky navy wine peach rose teal lilac red peach rose plum teal rose navy red teal green wine navy olive navy green sky rose peach plum olive red red teal navy peach wine olive plum peach olive wine lilac red",
     2026: "wine red peach navy red olive peach green teal navy wine teal red navy lilac olive sky teal plum wine green olive green rose rose red peach olive sky rose rose teal plum olive olive sky peach wine green rose teal red olive navy peach wine rose plum red rose",
 }
 
