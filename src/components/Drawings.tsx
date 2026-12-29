@@ -1,5 +1,5 @@
 import { memo } from "react"
-import { getCover } from "../covers.ts"
+import { getCover } from "../covers/index.ts"
 
 export const Statuette = () => (
     <svg className="fig" viewBox="0 0 40 100" aria-hidden="true">
