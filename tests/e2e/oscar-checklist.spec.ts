@@ -109,6 +109,15 @@ test("changing year doesn't go back to a linked category", async ({ page }) => {
     await page.goto(`/oscar-checklist/?award=award-sound#/years/${YEAR}`)
     await expect(sound).toBeInViewport()
 
+    // Let the glide to Sound finish, or its last few pixels land on top of this.
+    let last = -1
+    await expect
+        .poll(async () => {
+            const before = last
+            last = await top()
+            return last > 0 && last === before
+        })
+        .toBe(true)
     await page.evaluate(() => window.scrollTo(0, 0))
     await yearMenu.selectOption("2025")
     await expect(page).toHaveURL(/oscar-checklist\/#\/years\/2025/)
@@ -213,6 +222,43 @@ test("filters and sorts films", async ({ page }) => {
     await expect(
         page.getByRole("heading", { name: "Won an Oscar" }),
     ).toBeVisible()
+})
+
+test("every film has a poster stored with the site", async ({ page }) => {
+    const films = { 2024: 53, 2025: 50, 2026: 50 }
+    for (const [year, count] of Object.entries(films)) {
+        await page.goto(pathFor(year))
+        // Posters load once a film is marked, so mark them all.
+        await page.evaluate(
+            ([year, count]) => {
+                const ids = Array.from({ length: count }, (_, id) => id)
+                localStorage.setItem(
+                    `watchedMovies-${year}`,
+                    JSON.stringify(ids),
+                )
+            },
+            [year, count] as const,
+        )
+        await page.reload()
+        const posters = page.locator("main .art img")
+        await expect(posters).not.toHaveCount(0)
+        const problems = () =>
+            posters.evaluateAll(images =>
+                (images as HTMLImageElement[])
+                    .filter(
+                        image =>
+                            !image.naturalWidth ||
+                            new URL(image.src).origin !== location.origin,
+                    )
+                    .map(image => image.src),
+            )
+        await expect.poll(problems).toEqual([])
+        // A poster that fails to load is taken away, so count them too.
+        const without = page
+            .locator("main .tape")
+            .filter({ hasNot: page.locator(".art img") })
+        await expect(without).toHaveCount(0)
+    }
 })
 
 test("more nominations make a wider box on the shelf", async ({ page }) => {
