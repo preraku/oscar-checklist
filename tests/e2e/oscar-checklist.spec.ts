@@ -102,6 +102,31 @@ test("a link to a category opens there", async ({ page }) => {
     await expect(page.getByRole("heading", { name: "Sound" })).toBeInViewport()
 })
 
+test("changing year doesn't go back to a linked category", async ({ page }) => {
+    const top = () => page.evaluate(() => window.scrollY)
+    const sound = page.getByRole("heading", { name: "Sound" })
+    const yearMenu = page.getByLabel("Select awards year")
+    await page.goto(`/oscar-checklist/?award=award-sound#/years/${YEAR}`)
+    await expect(sound).toBeInViewport()
+
+    await page.evaluate(() => window.scrollTo(0, 0))
+    await yearMenu.selectOption("2025")
+    await expect(page).toHaveURL(/oscar-checklist\/#\/years\/2025/)
+    await page.waitForTimeout(700) // Long enough for a jump to show up
+    expect(await top()).toBe(0)
+
+    // Nor by way of the page with every year, or the back button.
+    await page.getByLabel("Jump to").selectOption({ label: "Sound" })
+    await expect(sound).toBeInViewport()
+    await yearMenu.selectOption("Every year")
+    await page.getByRole("link", { name: /2024/ }).click()
+    await expect(page).toHaveURL(/oscar-checklist\/#\/years\/2024/)
+    await page.waitForTimeout(700)
+    expect(await top()).toBe(0)
+    await page.goBack()
+    await expect(page).toHaveURL(/oscar-checklist\/#\/years$/)
+})
+
 test("year menu switches the route and the list", async ({ page }) => {
     await page.goto(BASE_PATH)
     await box(page, /^Sinners/).click()
@@ -226,11 +251,28 @@ test("filtering keeps your place in the list", async ({ page }) => {
     await expect.poll(top).toBe(80)
 
     for (const name of ["Winners", "Seen", "Not seen", "All"]) {
-        // A plain click() makes Playwright scroll the sticky bar first.
-        await page
-            .getByRole("button", { name, exact: true })
-            .dispatchEvent("click")
+        await page.getByRole("button", { name, exact: true }).click()
         await expect.poll(top).toBe(80)
+    }
+})
+
+test("moving back with the keyboard never hides the box you're on", async ({
+    page,
+}) => {
+    await page.goto(BASE_PATH)
+    await page.locator("#award-directing").getByRole("checkbox").last().focus()
+    for (let i = 0; i < 20; i++) {
+        await page.keyboard.press("Shift+Tab")
+        const hidden = await page.evaluate(() => {
+            const box = document.activeElement
+            const heading = box?.closest(".bay")?.querySelector(".hd")
+            if (!box || !heading) return 0
+            return (
+                heading.getBoundingClientRect().bottom -
+                box.getBoundingClientRect().top
+            )
+        })
+        expect(hidden).toBeLessThanOrEqual(1)
     }
 })
 
@@ -357,6 +399,22 @@ test.describe("phone", () => {
         expect((await page.getByRole("navigation").boundingBox())?.height).toBe(
             58,
         )
+    })
+
+    test("opening a menu leaves the page where it is", async ({ page }) => {
+        await page.goto(BASE_PATH)
+        await expect(box(page, /^Sinners/)).toBeVisible()
+        for (const y of [1500, 2600, 4100]) {
+            await page.evaluate(y => window.scrollTo(0, y), y)
+            for (const name of ["Group by", "Show", "Jump to"]) {
+                const menu = page.getByRole("combobox", { name })
+                const at = await menu.boundingBox()
+                await page.mouse.click(at!.x + 10, at!.y + 10)
+                await page.waitForTimeout(150)
+                expect(await page.evaluate(() => window.scrollY)).toBe(y)
+                await page.keyboard.press("Escape")
+            }
+        }
     })
 
     test("jumps to a category without sideways scrolling", async ({ page }) => {

@@ -29,8 +29,19 @@
     }
 
     html {
-        scroll-padding-top: var(--bar);
         overflow-anchor: none; /* The app keeps your place when filtering */
+    }
+
+    /* Keeps the green bar off whatever is scrolled to. Not scroll-padding on
+       the page: that makes using the bar's own menus scroll the page too. */
+    main,
+    main [id] {
+        scroll-margin-top: var(--bar);
+    }
+
+    /* Moving back up with the keyboard has to clear the category name too. */
+    main :is(a, button, [role="checkbox"]) {
+        scroll-margin-top: calc(var(--bar) + 90px);
     }
 
     body {

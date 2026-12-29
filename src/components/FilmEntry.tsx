@@ -1,6 +1,7 @@
 import { Fragment, type CSSProperties, type MouseEvent } from "react"
 import type { Look } from "../look.ts"
-import { awardHref, plural } from "../utils.ts"
+import { awardHref } from "../awardLink.ts"
+import { plural } from "../utils.ts"
 import type { Category, Film } from "../year.ts"
 import VideoBox from "./VideoBox.tsx"
 
