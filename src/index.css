@@ -139,17 +139,153 @@
         font-weight: 700;
         line-height: 36px;
     }
-    .acts :is(button, a):hover {
+    .account > button:is([aria-expanded="true"], .pulling) {
         background: var(--ink);
         color: #fff;
     }
-    .acts .who {
+    /* Phones would keep this on after a tap */
+    @media (hover: hover) {
+        .acts :is(button, a):hover {
+            background: var(--ink);
+            color: #fff;
+        }
+    }
+    .account {
+        position: relative;
+    }
+    .account > button {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+    }
+    .account .who {
         max-width: 14ch;
-        margin-right: 6px;
         overflow: hidden;
-        font-weight: 700;
         text-overflow: ellipsis;
         white-space: nowrap;
+    }
+    .account > button svg {
+        flex: none;
+        width: 11px;
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 2.4;
+    }
+    .account > button .person {
+        display: none;
+        width: 20px;
+    }
+    /* Letterboxd's colors, while films are being pulled from it */
+    .dots {
+        display: flex;
+        flex: none;
+        gap: 2px;
+    }
+    .dots i {
+        width: 9px;
+        height: 9px;
+        border-radius: 50%;
+        background: #ff8000;
+        animation: dot 1.2s ease-in-out infinite;
+    }
+    .dots i:nth-child(2) {
+        background: #00e054;
+        animation-delay: 0.15s;
+    }
+    .dots i:nth-child(3) {
+        background: #40bcf4;
+        animation-delay: 0.3s;
+    }
+    .panel {
+        position: absolute;
+        top: calc(100% + 8px);
+        right: 0;
+        z-index: 15;
+        width: min(300px, calc(100vw - 2 * var(--edge)));
+        border: 2px solid var(--ink);
+        border-radius: 5px;
+        background: #fff;
+    }
+    .panel form {
+        display: grid;
+        gap: 10px;
+        padding: 16px;
+    }
+    .panel h2 {
+        font-size: 18px;
+        font-weight: 700;
+    }
+    .panel .row {
+        display: flex;
+        gap: 10px;
+    }
+    .panel input {
+        flex: 1;
+        min-width: 0;
+        height: 42px;
+        padding: 0 12px;
+        border: 2px solid var(--ink);
+        border-radius: 4px;
+        font-weight: 500;
+    }
+    .panel input::placeholder {
+        color: #5b6f66;
+        opacity: 1;
+    }
+    .panel .error {
+        padding: 8px 12px;
+        border-radius: 4px;
+        background: #b3261e;
+        color: #fff;
+        font-size: 15px;
+        font-weight: 650;
+    }
+    .acts .panel .go {
+        flex: none;
+        height: 42px;
+        border-color: var(--green);
+        background: var(--green);
+        color: #fff;
+    }
+    @media (hover: hover) {
+        .acts .panel .go:hover {
+            border-color: var(--ink);
+            background: var(--ink);
+        }
+    }
+    .acts .panel .go[aria-disabled="true"] {
+        border-color: #dce6df;
+        background: #dce6df;
+        color: var(--ink);
+        cursor: default;
+    }
+    .panel .help {
+        margin-top: -6px;
+        font-size: 14px;
+    }
+    /* Your account here, kept well apart from the one on Letterboxd */
+    .panel .you {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 12px 16px;
+        border-top: 2px solid var(--ink);
+        border-radius: 0 0 3px 3px;
+        background: #dce6df;
+    }
+    .panel .you b {
+        min-width: 0;
+        overflow-wrap: anywhere;
+    }
+    .acts .panel .you button {
+        flex: none;
+        margin: -4px -8px -4px 0;
+        padding: 0 8px;
+        border: 0;
+        line-height: 40px;
+        text-decoration: underline;
+        text-underline-offset: 4px;
     }
     .tally {
         gap: 8px 20px;
@@ -789,6 +925,7 @@
         width: 44px;
     }
     .toast button {
+        flex: none;
         font-weight: 800;
         text-decoration: underline;
         text-underline-offset: 4px;
@@ -955,15 +1092,29 @@
         .acts {
             gap: 0;
         }
-        .acts button,
-        .acts a {
+        .acts > :is(button, a),
+        .account > button {
             padding: 0 7px;
             border: 0;
             font-size: 15px;
             line-height: 40px;
         }
-        .acts .who {
+        .account > button {
+            gap: 6px;
+        }
+        .account .who {
             display: none;
+        }
+        .account > button .person {
+            display: block;
+        }
+        /* As wide as the person, whose place they take */
+        .dots {
+            gap: 1px;
+        }
+        .dots i {
+            width: 6px;
+            height: 6px;
         }
         .tally {
             align-items: flex-start;
@@ -971,7 +1122,12 @@
         .tally p {
             font-size: 16px;
         }
-        .extras {
+        .tally:has(.letterboxd) {
+            flex-direction: column;
+            gap: 0;
+        }
+        .extras:not(:has(.letterboxd)),
+        .extras > :not(.letterboxd) {
             display: none;
         }
         footer .reset {
@@ -991,9 +1147,14 @@
             font-size: 14px;
         }
         .masthead h1 {
-            font-size: 25px;
+            font-size: 23px;
         }
-        .acts button {
+        /* Keeps it on one line */
+        .panel .help {
+            font-size: 13.5px;
+        }
+        .acts > button,
+        .account > button {
             padding: 0 5px;
         }
     }
@@ -1002,6 +1163,16 @@
 @keyframes hop {
     40% {
         translate: 0 -20px;
+    }
+}
+@keyframes dot {
+    0%,
+    60%,
+    100% {
+        scale: 0.6;
+    }
+    30% {
+        scale: 1;
     }
 }
 @keyframes stamp {

@@ -135,6 +135,7 @@ const Shelf = ({
                                     key={film.id}
                                     type="button"
                                     className="box spine"
+                                    data-spine={film.id}
                                     aria-pressed={watched.has(film.id)}
                                     aria-label={film.title}
                                     style={

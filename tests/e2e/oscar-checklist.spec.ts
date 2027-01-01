@@ -393,11 +393,297 @@ test.describe("signed in", () => {
         await expect(dialog).toBeHidden()
         await expect(page.getByText(/You’ve seen 2 of 50 films/)).toBeVisible()
 
+        await page.getByRole("button", { name: "someone" }).click()
+        // Phones have no room for your name outside the menu
+        await expect(
+            page.locator("#account-menu").getByText("someone"),
+        ).toBeVisible()
         await page.getByRole("button", { name: "Sign out" }).click()
         await expect(page.getByText(/You’ve seen 0 of 50 films/)).toBeVisible()
         await expect(
             page.getByRole("button", { name: "Sign in" }),
         ).toBeVisible()
+    })
+})
+
+test.describe("pulling from Letterboxd", () => {
+    type Check = { username: string; year: string; movies: number[] }
+
+    /** A signed-in page whose server has these films logged on Letterboxd. */
+    const start = async (
+        page: Page,
+        {
+            logged = {},
+            saved = {},
+            name = "filmfan",
+            check,
+            save = () => 200,
+        }: {
+            logged?: Record<string, number[]>
+            saved?: Record<string, number[]>
+            /** The Letterboxd name on the account. */
+            name?: string | null
+            /** Runs before each check. Return true to have it refused. */
+            check?: (asked: Check, count: number) => Promise<boolean> | boolean
+            /** The status of each attempt to save. */
+            save?: (count: number) => number
+        },
+    ) => {
+        const checks: Check[] = []
+        const edits: unknown[] = []
+        await page.addInitScript(() => {
+            localStorage.setItem("token", "test")
+            localStorage.setItem("username", "someone")
+        })
+        await page.route("**/api/v1/**", async route => {
+            const request = route.request()
+            const url = new URL(request.url())
+            const body = request.postDataJSON()
+            if (url.pathname.endsWith("/check")) {
+                checks.push(body)
+                const stopped = (await check?.(body, checks.length)) ?? false
+                const films = stopped ? [] : (logged[body.year] ?? [])
+                return route.fulfill({
+                    json: {
+                        logged: films.filter(id => body.movies.includes(id)),
+                        stopped,
+                    },
+                })
+            }
+            if (url.pathname.endsWith("/letterboxd")) {
+                if (request.method() === "GET")
+                    return route.fulfill({ json: { username: name } })
+                return body.username === "nobody"
+                    ? route.fulfill({
+                          status: 404,
+                          json: { ok: false, message: "There’s no “nobody”" },
+                      })
+                    : route.fulfill({
+                          json: { ok: true, username: body.username },
+                      })
+            }
+            if (request.method() === "PATCH") {
+                edits.push(body)
+                return route.fulfill({ status: save(edits.length), json: {} })
+            }
+            const year = url.searchParams.get("year") ?? ""
+            return route.fulfill({ json: saved[year] ?? [] })
+        })
+        await page.goto(BASE_PATH)
+        return { checks, edits }
+    }
+
+    const opener = (page: Page) =>
+        page.getByRole("button", { name: /^someone/ })
+    const pull = async (page: Page) => {
+        await opener(page).click()
+        await expect(page.getByLabel("Letterboxd username")).toHaveValue(
+            "filmfan",
+        )
+        await page.getByRole("button", { name: "Pull", exact: true }).click()
+    }
+    const toast = (page: Page) => page.getByRole("status")
+
+    test("ticks logged films in every year, and undo takes them back", async ({
+        page,
+    }) => {
+        const { checks, edits } = await start(page, {
+            logged: { 2026: [1, 3], 2025: [5], 2024: [0, 52] },
+            saved: { 2026: [6], 2025: [5] },
+        })
+        await expect(page.getByText(/You’ve seen 1 of 50 films/)).toBeVisible()
+        await pull(page)
+
+        await expect(toast(page)).toContainText(
+            "Added 4 films from filmfan, 2 of them from other years",
+        )
+        await expect(page.getByLabel("Letterboxd username")).toBeHidden()
+        await expect(page.getByText(/You’ve seen 3 of 50 films/)).toBeVisible()
+        expect(await getStored(page, "2024")).toEqual([0, 52])
+
+        // The year on screen first, never more than the server takes at once,
+        // and nothing already ticked.
+        expect(checks.map(({ year }) => year)).toEqual([
+            "2026",
+            "2026",
+            "2025",
+            "2025",
+            "2024",
+            "2024",
+        ])
+        for (const { movies } of checks)
+            expect(movies.length).toBeLessThanOrEqual(40)
+        const asked = (year: string) =>
+            checks.filter(each => each.year === year).flatMap(c => c.movies)
+        expect(asked("2026")).toHaveLength(49)
+        expect(asked("2026")).not.toContain(6)
+        expect(asked("2025")).not.toContain(5)
+        const added = { 2026: [1, 3], 2024: [0, 52] }
+        expect(edits).toEqual([{ add: added }])
+
+        await opener(page).click()
+        await expect(
+            page.getByRole("button", { name: "Pulled", exact: true }),
+        ).toBeVisible()
+        await page.keyboard.press("Escape")
+
+        await page.getByRole("button", { name: "Undo" }).click()
+        await expect(page.getByText(/You’ve seen 1 of 50 films/)).toBeVisible()
+        expect(await getStored(page, "2024")).toEqual([])
+        expect(edits).toEqual([{ add: added }, { remove: added }])
+    })
+
+    test("leaves films you change during a pull alone", async ({ page }) => {
+        let release = () => {}
+        const held = new Promise<void>(resolve => (release = resolve))
+        const { edits } = await start(page, {
+            logged: { 2026: [1, 3] },
+            check: async (_, count) => {
+                if (count === 1) await held
+                return false
+            },
+        })
+        await pull(page)
+        await expect(page.locator(".dots")).toBeVisible()
+        await box(page, /^Sinners/).click()
+        await box(page, /^Sinners/).click()
+        release()
+
+        await expect(toast(page)).toContainText("Added 1 film from filmfan")
+        await expect(box(page, /^Sinners/)).not.toBeChecked()
+        expect(edits).toEqual([{ add: { 2026: [1] } }])
+    })
+
+    test("keeps what it found when Letterboxd stops responding", async ({
+        page,
+    }) => {
+        const { checks, edits } = await start(page, {
+            logged: { 2026: [1, 3] },
+            check: (_, count) => count === 2,
+        })
+        await pull(page)
+        await expect(toast(page)).toContainText(
+            "Added 2 films, then Letterboxd stopped responding.",
+        )
+        expect(checks).toHaveLength(2)
+        expect(edits).toEqual([{ add: { 2026: [1, 3] } }])
+    })
+
+    test("never claims a film the account already had", async ({ page }) => {
+        const saved: Record<string, number[]> = { 2026: [] }
+        const { edits } = await start(page, { logged: { 2026: [1, 3] }, saved })
+        await expect(page.getByText(/You’ve seen 0 of 50 films/)).toBeVisible()
+        saved[2026] = [3] // Ticked on another device since this page loaded
+        await pull(page)
+        await expect(toast(page)).toContainText("Added 1 film from filmfan")
+        await page.getByRole("button", { name: "Undo" }).click()
+        await expect
+            .poll(() => edits)
+            .toEqual([{ add: { 2026: [1] } }, { remove: { 2026: [1] } }])
+    })
+
+    test("tries again if saving is refused, and is honest if it can’t", async ({
+        page,
+    }) => {
+        const { edits } = await start(page, {
+            logged: { 2026: [1] },
+            save: count => (count === 2 ? 200 : 500),
+        })
+        await pull(page)
+        await expect(toast(page)).toContainText("Added 1 film from filmfan")
+        expect(edits).toHaveLength(2)
+
+        await page.reload()
+        await pull(page)
+        await expect(toast(page)).toContainText("Couldn’t save the films")
+        expect(edits).toHaveLength(4)
+        await expect(page.getByText(/You’ve seen 0 of 50 films/)).toBeVisible()
+    })
+
+    test("explains itself when there’s nothing new", async ({ page }) => {
+        const { edits } = await start(page, {})
+        await pull(page)
+        await expect(toast(page)).toContainText("No new logged films found")
+        await expect(page.getByRole("button", { name: "Undo" })).toHaveCount(0)
+        expect(edits).toEqual([])
+    })
+
+    test("a name that isn’t on Letterboxd can be fixed on the spot", async ({
+        page,
+    }) => {
+        const { checks } = await start(page, { logged: { 2026: [1] } })
+        await opener(page).click()
+        const name = page.getByLabel("Letterboxd username")
+        await expect(name).toHaveValue("filmfan")
+        await name.fill("nobody")
+        await name.press("Enter")
+        await expect(page.getByRole("alert")).toHaveText("There’s no “nobody”")
+        expect(checks).toEqual([])
+
+        await name.fill("somebody")
+        await expect(page.getByRole("alert")).toBeHidden()
+        await name.press("Enter")
+        await expect(toast(page)).toContainText("Added 1 film from somebody")
+    })
+
+    for (const width of [1280, 390])
+        test(`a link leads to your first pull, then goes away (${width}px)`, async ({
+            page,
+        }) => {
+            await page.setViewportSize({ width, height: 800 })
+            await start(page, { logged: { 2026: [1] }, name: null })
+            const link = page.getByRole("button", {
+                name: "Pull from Letterboxd",
+            })
+            await link.click()
+            const name = page.getByLabel("Letterboxd username")
+            await expect(name).toBeFocused()
+            await name.fill("nobody")
+            await name.press("Enter")
+            await expect(page.getByRole("alert")).toBeVisible()
+            await expect(link).toBeVisible()
+
+            await name.fill("somebody")
+            await name.press("Enter")
+            await expect(toast(page)).toContainText("Added 1 film")
+            await expect(link).toBeHidden()
+            await page.reload()
+            await expect(page.getByText(/You’ve seen/)).toBeVisible()
+            await expect(link).toBeHidden()
+        })
+
+    test("the link stays away once an account has pulled", async ({ page }) => {
+        await start(page, {})
+        await expect
+            .poll(() => page.evaluate(() => localStorage.getItem("letterboxd")))
+            .toBe("filmfan")
+        await expect(
+            page.getByRole("button", { name: "Pull from Letterboxd" }),
+        ).toBeHidden()
+    })
+
+    test("signing out during a pull drops it", async ({ page }) => {
+        let release = () => {}
+        const held = new Promise<void>(resolve => (release = resolve))
+        const { edits } = await start(page, {
+            logged: { 2026: [1, 3] },
+            check: async () => {
+                await held
+                return false
+            },
+        })
+        await pull(page)
+        await expect(page.locator(".dots")).toBeVisible()
+        await opener(page).click()
+        await page.getByRole("button", { name: "Sign out" }).click()
+        release()
+
+        await page.waitForTimeout(500) // Long enough for films to turn up
+        await expect(page.getByText(/You’ve seen 0 of 50 films/)).toBeVisible()
+        expect(edits).toEqual([])
+        expect(
+            await page.evaluate(() => localStorage.getItem("letterboxd")),
+        ).toBeNull()
     })
 })
 
