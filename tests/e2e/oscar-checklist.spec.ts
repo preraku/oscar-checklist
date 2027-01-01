@@ -35,15 +35,16 @@ test("marking a film updates every category and the totals", async ({
     await expect(
         page.getByText(/1 of 50 films.*16 of 125 nominations.*1 of 14 winners/),
     ).toBeVisible()
-    await expect(page.getByRole("status")).toContainText(
-        "16 nominations in one go",
-    )
+    const message = page.getByRole("status")
+    await expect(message).toContainText("16 nominations down!")
     expect(await getStored(page)).toEqual([3])
 
     await sound.getByRole("checkbox", { name: "Sinners" }).click()
     await expect(
         directing.getByRole("checkbox", { name: "Sinners" }),
     ).not.toBeChecked()
+    // Sooner than it would go by itself, so unticking has no message of its own.
+    await expect(message).toBeHidden({ timeout: 1500 })
     expect(await getStored(page)).toEqual([])
 })
 
