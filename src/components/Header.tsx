@@ -6,9 +6,9 @@ export type HeaderProps = {
     year: Year
     progress: Progress
     isSignedIn: boolean
-    username: string
     onSignIn: () => void
-    onSignOut: () => void
+    /** Takes the place of the Sign in button. */
+    accountMenu: ReactNode
     /** Given an empty string for the page that lists every year. */
     onYear: (year: string) => void
     onReset: () => void
@@ -22,9 +22,8 @@ const Header = ({
     year,
     progress,
     isSignedIn,
-    username,
     onSignIn,
-    onSignOut,
+    accountMenu,
     onYear,
     onReset,
     shareText,
@@ -67,20 +66,13 @@ const Header = ({
                     </select>
                 </h1>
                 <div className="acts">
-                    {isSignedIn && username && (
-                        <span className="who" title={username}>
-                            {username}
-                        </span>
-                    )}
                     <button type="button" onClick={share}>
                         <span aria-live="polite">
                             {copied ? "Copied!" : "Share"}
                         </span>
                     </button>
                     {isSignedIn ? (
-                        <button type="button" onClick={onSignOut}>
-                            Sign out
-                        </button>
+                        accountMenu
                     ) : (
                         <button type="button" onClick={onSignIn}>
                             Sign in

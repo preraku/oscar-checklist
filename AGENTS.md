@@ -13,6 +13,7 @@
 - `public/` mirrors Vite’s static directory, so place icons or manifest files here.
 - `scraping/` collects the backend helpers used to gather nominee data—treat it as a standalone utility space that complements the frontend dataset.
 - Global styles live in `src/index.css`; keep component-specific styles co-located with their React modules when practical.
+- `src/useLetterboxd.ts` ticks the films you’ve logged on Letterboxd. The film links it relies on are in the backend’s `src/letterboxdFilms.ts`, in the same order as the ids in `data.ts`, so add a year to both.
 
 ## Build, Test, and Development Commands
 

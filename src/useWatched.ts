@@ -6,6 +6,7 @@ import {
     useState,
 } from "react"
 import { loadWatchedMovies, pushMoviesToBackend } from "./api.ts"
+import { availableYears } from "./data.ts"
 
 type Edit = (watched: Set<number>) => Set<number>
 
@@ -20,7 +21,7 @@ export const readSavedMovies = (year: string): Set<number> => {
     }
 }
 
-const saveLocally = (watched: Set<number>, year: string) =>
+export const saveLocally = (watched: Set<number>, year: string) =>
     localStorage.setItem(storageKey(year), JSON.stringify([...watched]))
 
 /** The films seen for a year, kept in this browser and in your account. */
@@ -65,13 +66,13 @@ export const useWatched = (year: string) => {
     }, [load])
 
     const change = useCallback(
-        (edit: Edit) => {
+        (edit: Edit, push = true) => {
             const next = edit(latest.current)
             latest.current = next
             setState({ year, watched: next })
             saveLocally(next, year)
             if (early.current) early.current.push(edit)
-            else pushMoviesToBackend([...next], year)
+            else if (push) pushMoviesToBackend([...next], year)
             return next
         },
         [year],
@@ -96,14 +97,26 @@ export const useWatched = (year: string) => {
         [change],
     )
 
-    /** Empties the list here and leaves the account's copy alone. */
+    /** Marks or unmarks films here. Saving them to the account is up to you. */
+    const show = useCallback(
+        (ids: number[], on: boolean) => {
+            change(set => {
+                const next = new Set(set)
+                ids.forEach(id => (on ? next.add(id) : next.delete(id)))
+                return next
+            }, false)
+        },
+        [change],
+    )
+
+    /** Empties every year's list here and leaves the account's copy alone. */
     const forget = useCallback(() => {
         const empty = new Set<number>()
         early.current = null
         latest.current = empty
         setState({ year, watched: empty })
-        saveLocally(empty, year)
+        availableYears.forEach(each => saveLocally(empty, each))
     }, [year])
 
-    return { watched, load, toggle, replace, forget }
+    return { watched, load, toggle, show, replace, forget }
 }

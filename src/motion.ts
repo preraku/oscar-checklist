@@ -25,8 +25,9 @@ const hop = (element: Element, lift: number, order: number) => {
 
 /** One box jumps, to show you where it is. */
 export const pointOut = (box: Element) => {
-    const item = box.closest("li")
-    if (item && !prefersReducedMotion()) hop(item, 20, 0)
+    // On the shelf a box stands alone, and in a pile its whole row jumps.
+    const item = box.closest("li") ?? box
+    if (!prefersReducedMotion()) hop(item, 20, 0)
 }
 
 /** A big film drops into its pile and everything stacked on it jumps. */

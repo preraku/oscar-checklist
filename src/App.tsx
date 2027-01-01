@@ -8,6 +8,9 @@ import {
     type CSSProperties,
     type ReactNode,
 } from "react"
+import AccountMenu, {
+    type AccountMenuHandle,
+} from "./components/AccountMenu.tsx"
 import AuthModal from "./components/AuthModal.tsx"
 import { Statuette } from "./components/Drawings.tsx"
 import FilmEntry from "./components/FilmEntry.tsx"
@@ -23,6 +26,7 @@ import { fillRows, groupFilms, splitPile, type FilmSort } from "./groups.ts"
 import { CARPET, roomColor } from "./look.ts"
 import { landInPile, pointOut } from "./motion.ts"
 import { useAccount } from "./useAccount.ts"
+import { useLetterboxd, type Pulled } from "./useLetterboxd.ts"
 import { useLooks } from "./useLooks.ts"
 import { useShelfTitles } from "./useShelfTitles.ts"
 import { useWatched } from "./useWatched.ts"
@@ -40,6 +44,7 @@ type StatusFilter = "all" | "unwatched" | "watched" | "winners"
 type Notice =
     | { kind: "marked"; film: Film; on: boolean; finished: string[] }
     | { kind: "cleared"; films: number[] }
+    | ({ kind: "pulled" } & Pulled)
 
 const FILTERS: { id: StatusFilter; label: string }[] = [
     { id: "all", label: "All" },
@@ -63,6 +68,38 @@ const SORTS: Record<FilmSort, { label: string; short: string }> = {
 // Films with this many nominations make a scene when you mark them.
 const BIG_FILM = 5
 const MAX_ONE_COLUMN = 6
+
+// How long each message stays up. The ones with an Undo stay longer, and a pull
+// longest, as it can take a while to see that the username was wrong.
+const NOTICE_MS = { marked: 2800, cleared: 6000, pulled: 10_000 }
+
+const pulledMessage = (
+    { from, added, stopped, failed }: Pulled,
+    yearName: string,
+) => {
+    const count = Object.values(added).flat().length
+    const elsewhere = count - (added[yearName]?.length ?? 0)
+    const films = `Added ${plural(count, "film")}`
+    if (failed === "saving")
+        return "Couldn’t save the films to your account. Try again in a moment."
+    if (failed)
+        return count
+            ? `${films}, then lost the connection. Try again for the rest.`
+            : "Can’t reach the server. Check your connection and try again."
+    if (stopped)
+        return count
+            ? `${films}, then Letterboxd stopped responding. Try again later.`
+            : "Letterboxd stopped responding. Try again later."
+    if (!count)
+        return "No new logged films found. Any you only marked as watched, you can tick here yourself."
+    const where =
+        elsewhere === 0
+            ? ""
+            : elsewhere === count
+              ? ", from other years"
+              : `, ${elsewhere} of them from other years`
+    return `${films} from ${from}${where}`
+}
 
 const markedMessage = (
     { film, on, finished }: Extract<Notice, { kind: "marked" }>,
@@ -92,13 +129,18 @@ const markedMessage = (
 function App({ year: yearName = "2026" }: AppProps) {
     const year = getYear(yearName)
     const looks = useLooks(year)
-    const { watched, load, toggle, replace, forget } = useWatched(yearName)
+    const { watched, load, toggle, show, replace, forget } =
+        useWatched(yearName)
     const account = useAccount({
         onSignIn: load,
         onSignUp: async () => {
             replace([...watched])
         },
-        onSignOut: forget,
+        onSignOut: () => {
+            forget()
+            letterboxd.forget()
+            setIsNoticeUp(false)
+        },
     })
 
     const [view, setView] = useState<View>("category")
@@ -121,14 +163,38 @@ function App({ year: yearName = "2026" }: AppProps) {
         clearTimeout(noticeTimer.current)
         noticeTimer.current = window.setTimeout(
             () => setIsNoticeUp(false),
-            next.kind === "cleared" ? 6000 : 2800,
+            NOTICE_MS[next.kind],
         )
     }, [])
     useEffect(() => () => clearTimeout(noticeTimer.current), [])
     useEffect(() => setIsNoticeUp(false), [yearName])
 
+    const letterboxd = useLetterboxd({
+        year: yearName,
+        watched,
+        show,
+        onTick: id => {
+            setIsLive(true)
+            requestAnimationFrame(() =>
+                document
+                    .querySelectorAll(
+                        `[data-spine="${id}"], main [data-film="${id}"]`,
+                    )
+                    .forEach(pointOut),
+            )
+        },
+        onDone: result => announce({ kind: "pulled", ...result }),
+    })
+    const { touch, loadName } = letterboxd
+    const accountMenu = useRef<AccountMenuHandle>(null)
+    const { isSignedIn } = account
+    useEffect(() => {
+        if (isSignedIn) loadName()
+    }, [isSignedIn, loadName])
+
     const toggleFilm = useCallback(
         (id: number) => {
+            touch(yearName, [id])
             const after = toggle(id)
             const on = after.has(id)
             const finished = year.categories.filter(
@@ -145,16 +211,25 @@ function App({ year: yearName = "2026" }: AppProps) {
                 finished: finished.map(({ name }) => name),
             })
         },
-        [announce, toggle, year],
+        [announce, toggle, touch, year, yearName],
     )
 
     const reset = () => {
+        touch(
+            yearName,
+            year.films.map(({ id }) => id),
+        )
         announce({ kind: "cleared", films: [...watched] })
         replace([])
     }
 
     const undoReset = () => {
         if (notice?.kind === "cleared") replace(notice.films)
+        setIsNoticeUp(false)
+    }
+
+    const undoPull = () => {
+        if (notice?.kind === "pulled") letterboxd.undo(notice.added)
         setIsNoticeUp(false)
     }
 
@@ -540,9 +615,15 @@ function App({ year: yearName = "2026" }: AppProps) {
                     year={year}
                     progress={progress}
                     isSignedIn={account.isSignedIn}
-                    username={account.username}
                     onSignIn={account.open}
-                    onSignOut={account.signOut}
+                    accountMenu={
+                        <AccountMenu
+                            ref={accountMenu}
+                            username={account.username || "Account"}
+                            letterboxd={letterboxd}
+                            onSignOut={account.signOut}
+                        />
+                    }
                     onYear={next => {
                         window.location.hash = next
                             ? `/years/${next}`
@@ -551,6 +632,17 @@ function App({ year: yearName = "2026" }: AppProps) {
                     onReset={reset}
                     shareText={shareText}
                 >
+                    {isSignedIn && letterboxd.isNew && (
+                        <button
+                            type="button"
+                            className="letterboxd"
+                            onClick={() =>
+                                accountMenu.current?.openLetterboxd()
+                            }
+                        >
+                            Pull from Letterboxd
+                        </button>
+                    )}
                     {titlesFit && (
                         <button
                             type="button"
@@ -730,6 +822,20 @@ function App({ year: yearName = "2026" }: AppProps) {
                         >
                             Undo
                         </button>
+                    </>
+                )}
+                {notice?.kind === "pulled" && (
+                    <>
+                        <span>{pulledMessage(notice, yearName)}</span>
+                        {Object.values(notice.added).flat().length > 0 && (
+                            <button
+                                type="button"
+                                onClick={undoPull}
+                                tabIndex={isNoticeUp ? 0 : -1}
+                            >
+                                Undo
+                            </button>
+                        )}
                     </>
                 )}
             </Toast>
