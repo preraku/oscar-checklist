@@ -42,7 +42,7 @@ type View = "category" | "film"
 type StatusFilter = "all" | "unwatched" | "watched" | "winners"
 
 type Notice =
-    | { kind: "marked"; film: Film; on: boolean; finished: string[] }
+    | { kind: "marked"; film: Film; finished: string[] }
     | { kind: "cleared"; films: number[] }
     | ({ kind: "pulled" } & Pulled)
 
@@ -102,15 +102,14 @@ const pulledMessage = (
 }
 
 const markedMessage = (
-    { film, on, finished }: Extract<Notice, { kind: "marked" }>,
+    { film, finished }: Extract<Notice, { kind: "marked" }>,
     totalNominations: number,
 ) => {
-    if (!on) return `${film.title} is back on the shelf`
     const parts = []
     if (film.noms >= BIG_FILM) {
         const share = Math.round((film.noms / totalNominations) * 100)
         parts.push(
-            `${film.noms} nominations in one go. That’s ${share}% of the year.`,
+            `${film.noms} nominations down! That’s ${share}% of the year.`,
         )
     }
     if (finished.length) {
@@ -152,8 +151,12 @@ function App({ year: yearName = "2026" }: AppProps) {
     // Boxes only move once you've touched something, not while loading.
     const [isLive, setIsLive] = useState(false)
     const [notice, setNotice] = useState<Notice | null>(null)
-    const [isNoticeUp, setIsNoticeUp] = useState(false)
+    const [isNoticeOn, setIsNoticeUp] = useState(false)
     const noticeTimer = useRef<number>()
+
+    // Unticking a film says nothing, and takes back what ticking it said.
+    const isNoticeUp =
+        isNoticeOn && (notice?.kind !== "marked" || watched.has(notice.film.id))
 
     const progress = useMemo(() => getProgress(year, watched), [year, watched])
 
@@ -196,18 +199,16 @@ function App({ year: yearName = "2026" }: AppProps) {
         (id: number) => {
             touch(yearName, [id])
             const after = toggle(id)
-            const on = after.has(id)
+            setIsLive(true)
+            if (!after.has(id)) return
             const finished = year.categories.filter(
                 ({ filmIds }) =>
-                    on &&
                     filmIds.includes(id) &&
                     filmIds.every(filmId => after.has(filmId)),
             )
-            setIsLive(true)
             announce({
                 kind: "marked",
                 film: year.films[id],
-                on,
                 finished: finished.map(({ name }) => name),
             })
         },
@@ -234,13 +235,11 @@ function App({ year: yearName = "2026" }: AppProps) {
     }
 
     const justMarked =
-        isNoticeUp && notice?.kind === "marked" && notice.on
-            ? notice.film.id
-            : null
+        isNoticeUp && notice?.kind === "marked" ? notice.film.id : null
 
     // After the page has settled into its new shape, drop the big film in.
     useLayoutEffect(() => {
-        if (notice?.kind !== "marked" || !notice.on) return
+        if (notice?.kind !== "marked") return
         const { id, noms } = notice.film
         if (noms < BIG_FILM) return
         document.querySelectorAll(`main [data-film="${id}"]`).forEach(box => {
@@ -796,7 +795,6 @@ function App({ year: yearName = "2026" }: AppProps) {
                 isUp={isNoticeUp}
                 big={
                     notice?.kind === "marked" &&
-                    notice.on &&
                     notice.film.noms >= BIG_FILM &&
                     year.films[notice.film.id] === notice.film
                         ? {

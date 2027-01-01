@@ -40,11 +40,7 @@ const AuthModal = ({
                 <h2 id="auth-title">
                     {isLoginMode ? "Sign in" : "Create an account"}
                 </h2>
-                <p>
-                    {isLoginMode
-                        ? "Your list follows you to any device."
-                        : "The films you’ve marked come with you."}
-                </p>
+                {!isLoginMode && <p>Save your list and open it anywhere.</p>}
                 {error && (
                     <p role="alert" className="error">
                         {error}
