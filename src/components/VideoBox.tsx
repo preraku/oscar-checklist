@@ -32,6 +32,8 @@ const VideoBox = ({
 }: VideoBoxProps) => {
     // Posters are fetched the first time they're needed, then slide in.
     const [wanted, setWanted] = useState(seen)
+    // Films already seen have theirs in place, fetched as they scroll near.
+    const [wasSeen] = useState(seen)
     const [failed, setFailed] = useState(false)
     const [ratio, setRatio] = useState<number | null>(null)
 
@@ -69,10 +71,18 @@ const VideoBox = ({
                 <Cover year={year} filmId={film.id} />
                 {wanted && film.poster && !failed && (
                     <img
+                        // Before src, or Safari fetches it right away.
+                        loading={wasSeen ? "lazy" : "eager"}
                         src={film.poster}
                         alt=""
                         decoding="async"
-                        className={seen && ratio ? "in" : ""}
+                        className={
+                            seen && ratio
+                                ? "in"
+                                : seen && wasSeen
+                                  ? "waiting"
+                                  : ""
+                        }
                         onLoad={event => {
                             const { naturalWidth, naturalHeight } =
                                 event.currentTarget

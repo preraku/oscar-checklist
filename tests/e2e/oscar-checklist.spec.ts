@@ -166,7 +166,7 @@ test("boxes don't wait for the typefaces, or move when they arrive", async ({
 }) => {
     let arrive = () => {}
     const arrival = new Promise<void>(resolve => (arrive = resolve))
-    await page.route(/gstatic|\.woff2/, async route => {
+    await page.route(/\.woff2/, async route => {
         await arrival
         await route.continue()
     })
@@ -192,7 +192,7 @@ test("boxes don't wait for the typefaces, or move when they arrive", async ({
 })
 
 test("text shows up even if the typefaces never do", async ({ page }) => {
-    await page.route(/googleapis|gstatic|\.woff2/, route => route.abort())
+    await page.route(/\.woff2/, route => route.abort())
     await page.goto(BASE_PATH)
     await expect(page.locator(".tape .title").first()).toHaveCSS("opacity", "1")
 })
@@ -326,6 +326,11 @@ test("every film has a poster stored with the site", async ({ page }) => {
         const problems = () =>
             posters.evaluateAll(images =>
                 (images as HTMLImageElement[])
+                    // They'd wait to be scrolled to.
+                    .map(image => {
+                        image.loading = "eager"
+                        return image
+                    })
                     .filter(
                         image =>
                             !image.naturalWidth ||
@@ -340,6 +345,23 @@ test("every film has a poster stored with the site", async ({ page }) => {
             .filter({ hasNot: page.locator(".art img") })
         await expect(without).toHaveCount(0)
     }
+})
+
+test("posters further down the page wait to be scrolled to", async ({
+    page,
+}) => {
+    await page.addInitScript(() => {
+        const ids = Array.from({ length: 50 }, (_, id) => id)
+        localStorage.setItem("watchedMovies-2026", JSON.stringify(ids))
+    })
+    await page.goto(BASE_PATH)
+    const poster = (title: RegExp) => box(page, title).locator(".art img")
+    await expect(poster(/^Sinners/)).toHaveClass("in")
+    // Only up for one award, near the bottom.
+    const last = poster(/^The Devil Is Busy/)
+    await expect(last).toHaveClass("waiting")
+    await last.scrollIntoViewIfNeeded()
+    await expect(last).toHaveClass("in")
 })
 
 test("more nominations make a wider box on the shelf", async ({ page }) => {

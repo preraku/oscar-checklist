@@ -5,8 +5,23 @@
     --font-heavy: Archivo, "Heavy Stand-in", Arial, sans-serif;
 }
 
-/* Typefaces for film titles, holding only the characters in those titles.
-   Made by `npm run titles`. */
+/* Typefaces, holding only the characters in use. Made by `npm run titles`.
+   Archivo is for the page, and the rest are for film titles. */
+@font-face {
+    font-family: "Archivo";
+    font-weight: 400 900;
+    font-stretch: 62% 125%;
+    font-display: swap;
+    src: url("./assets/archivo.woff2") format("woff2");
+}
+@font-face {
+    font-family: "Archivo";
+    font-weight: 400 900;
+    font-stretch: 62% 125%;
+    font-display: swap;
+    src: url("./assets/archivo-accents.woff2") format("woff2");
+    unicode-range: U+C0-24F;
+}
 @font-face {
     font-family: "Archivo Titles";
     font-weight: 800;
@@ -726,8 +741,12 @@
         object-fit: cover;
         translate: -102% 0;
     }
-    .tape .art img.in {
+    .tape .art img:is(.in, .waiting) {
         translate: 0 0;
+    }
+    /* In place but unseen: browsers only fetch a lazy image if it would show */
+    .tape .art img.waiting {
+        opacity: 0;
     }
     .live .tape .art img {
         transition: translate 0.35s 0.1s cubic-bezier(0.2, 0.9, 0.3, 1);

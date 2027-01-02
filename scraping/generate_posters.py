@@ -121,7 +121,7 @@ def resize_and_save_image(
         image = image.resize((target_width, target_height), Image.Resampling.LANCZOS)
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    image.save(output_path, "JPEG", quality=95, optimize=True)
+    image.save(output_path, "WEBP", quality=80, method=6)
 
 
 def parse_args() -> argparse.Namespace:
@@ -223,7 +223,7 @@ def main() -> int:
             continue
 
         found_count += 1
-        file_name = f"{sanitize_title_for_file(title)}.jpg"
+        file_name = f"{sanitize_title_for_file(title)}.webp"
         destination = output_dir / file_name
 
         try:
