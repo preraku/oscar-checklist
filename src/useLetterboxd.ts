@@ -49,8 +49,13 @@ export const useLetterboxd = (options: Options) => {
     })
 
     const [name, setName] = useState(() => localStorage.getItem(NAME_KEY) ?? "")
-    /** The account has never pulled, as far as the server knows. */
-    const [isNew, setIsNew] = useState(false)
+    /**
+     * The account has never pulled, as far as the server knows. Kept as an empty
+     * name, so the button for it is there from the start on the next visit.
+     */
+    const [isNew, setIsNew] = useState(
+        () => localStorage.getItem(NAME_KEY) === "",
+    )
     const [isPulling, setIsPulling] = useState(false)
     const [restingName, setRestingName] = useState("")
     const [error, setError] = useState("")
@@ -78,8 +83,9 @@ export const useLetterboxd = (options: Options) => {
         // You may have signed out or pulled in the meantime.
         if (localStorage.getItem("token") !== token) return
         if (saved === null || localStorage.getItem(NAME_KEY)) return
-        if (saved) remember(saved)
-        else setIsNew(true)
+        if (saved) return remember(saved)
+        localStorage.setItem(NAME_KEY, "")
+        setIsNew(true)
     }, [])
 
     const mark = (year: string, ids: number[], on: boolean) => {

@@ -70,6 +70,8 @@ export const useWatched = (year: string) => {
         early.current = null
         latest.current = next
         setState({ year, watched: next })
+        // So the next visit starts from this, and not from an older list.
+        saveLocally(next, year)
     }, [year])
 
     useEffect(() => {

@@ -81,7 +81,8 @@ const Shelf = ({
         [everyFilm, films, width, phone, showTitles],
     )
 
-    useEffect(() => onFit?.(titlesFit), [onFit, titlesFit])
+    // Before anything is drawn, as it adds a button to the header.
+    useLayoutEffect(() => onFit?.(titlesFit), [onFit, titlesFit])
 
     // The short boxes are too small to press with a finger, so there the shelf
     // is a picture of your year. Everything on it is also in the list below.
