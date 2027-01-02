@@ -7,6 +7,7 @@ import {
 } from "react"
 import { loadWatchedMovies, pushMoviesToBackend } from "./api.ts"
 import { availableYears } from "./data.ts"
+import { clearUnsaved, readUnsaved, writeUnsaved } from "./unsavedFilms.ts"
 
 type Edit = (watched: Set<number>) => Set<number>
 
@@ -23,6 +24,19 @@ export const readSavedMovies = (year: string): Set<number> => {
 
 export const saveLocally = (watched: Set<number>, year: string) =>
     localStorage.setItem(storageKey(year), JSON.stringify([...watched]))
+
+const readEveryYear = () =>
+    Object.fromEntries(
+        availableYears.map(year => [year, [...readSavedMovies(year)]]),
+    )
+
+/** Forgets that a film still needs saving once you've unticked it. */
+const dropUnsaved = (year: string, watched: Set<number>) => {
+    const unsaved = readUnsaved()
+    if (!unsaved[year]) return
+    const left = unsaved[year].filter(id => watched.has(id))
+    writeUnsaved({ ...unsaved, [year]: left })
+}
 
 /** The films seen for a year, kept in this browser and in your account. */
 export const useWatched = (year: string) => {
@@ -71,6 +85,7 @@ export const useWatched = (year: string) => {
             latest.current = next
             setState({ year, watched: next })
             saveLocally(next, year)
+            dropUnsaved(year, next)
             if (early.current) early.current.push(edit)
             else if (push) pushMoviesToBackend([...next], year)
             return next
@@ -109,14 +124,27 @@ export const useWatched = (year: string) => {
         [change],
     )
 
-    /** Empties every year's list here and leaves the account's copy alone. */
+    /** Adds every year's films to the account you've just signed in to. */
+    const join = useCallback(() => {
+        writeUnsaved(readEveryYear())
+        return load()
+    }, [load])
+
+    /**
+     * Empties every year's list here and leaves the account's copy alone. Films
+     * that never reached the account stay, as this is the only copy.
+     */
     const forget = useCallback(() => {
-        const empty = new Set<number>()
+        const unsaved = readUnsaved()
+        clearUnsaved()
+        availableYears.forEach(each =>
+            saveLocally(new Set(unsaved[each]), each),
+        )
+        const left = new Set(unsaved[year])
         early.current = null
-        latest.current = empty
-        setState({ year, watched: empty })
-        availableYears.forEach(each => saveLocally(empty, each))
+        latest.current = left
+        setState({ year, watched: left })
     }, [year])
 
-    return { watched, load, toggle, show, replace, forget }
+    return { watched, join, toggle, show, replace, forget }
 }

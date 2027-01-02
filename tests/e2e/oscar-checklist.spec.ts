@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "@playwright/test"
+import titleSizes from "../../src/titleSizes.json" with { type: "json" }
 
 const YEAR = "2026"
 const pathFor = (year: string) => `/oscar-checklist/#/years/${year}`
@@ -137,6 +138,85 @@ test("changing year doesn't go back to a linked category", async ({ page }) => {
     await expect(page).toHaveURL(/oscar-checklist\/#\/years$/)
 })
 
+test("every kind of address opens the right page", async ({ page }) => {
+    const visit = async (hash: string) => {
+        await page.goto("about:blank")
+        await page.goto(`/oscar-checklist/${hash}`)
+    }
+    for (const hash of ["#/years", "#/years/"]) {
+        await visit(hash)
+        await expect(
+            page.getByRole("heading", { name: "Every year" }),
+        ).toBeVisible()
+    }
+    for (const [hash, year] of [
+        ["#/years/2024", "2024"],
+        ["#/years/2024/", "2024"],
+        ["", YEAR],
+        ["#/", YEAR],
+        ["#/years/1900", YEAR],
+    ]) {
+        await visit(hash)
+        await expect(page.locator("h1 select")).toHaveValue(year)
+    }
+})
+
+test("boxes don't wait for the typefaces, or move when they arrive", async ({
+    page,
+}) => {
+    let arrive = () => {}
+    const arrival = new Promise<void>(resolve => (arrive = resolve))
+    await page.route(/\.woff2/, async route => {
+        await arrival
+        await route.continue()
+    })
+    await page.goto(BASE_PATH, { waitUntil: "commit" })
+    await expect(box(page, /^Sinners/)).toBeVisible()
+    const title = page.locator(".tape .title").first()
+    await expect(title).toHaveCSS("opacity", "0")
+
+    // A name that only just fits can still wrap differently further down.
+    const places = () =>
+        page.locator(".tape, .spine, .bay").evaluateAll(elements =>
+            elements
+                .map(element => element.getBoundingClientRect())
+                .filter(({ y }) => y < window.innerHeight)
+                .map(({ x, y, width, height }) =>
+                    [x, y, width, height].map(Math.round).join(),
+                ),
+        )
+    const before = await places()
+    arrive()
+    await expect(title).toHaveCSS("opacity", "1")
+    expect(await places()).toEqual(before)
+})
+
+test("text shows up even if the typefaces never do", async ({ page }) => {
+    await page.route(/\.woff2/, route => route.abort())
+    await page.goto(BASE_PATH)
+    await expect(page.locator(".tape .title").first()).toHaveCSS("opacity", "1")
+})
+
+test("every title has been measured", async ({ page }) => {
+    await page.goto(BASE_PATH)
+    const now: typeof titleSizes = await page.evaluate(
+        'import("/scripts/measureTitles.ts").then(m => m.measureTitles())',
+    )
+    const hint = "Run `npm run titles` and commit what it changes"
+    expect(titleSizes.spines, hint).toEqual(now.spines)
+    for (const year of Object.keys(now.widths) as (keyof typeof now.widths)[]) {
+        expect(titleSizes.widths[year]?.length, hint).toBe(
+            now.widths[year].length,
+        )
+        now.widths[year].forEach((width, id) =>
+            expect(
+                Math.abs(titleSizes.widths[year][id] - width),
+                `${year} film ${id}. ${hint}`,
+            ).toBeLessThan(0.05),
+        )
+    }
+})
+
 test("year menu switches the route and the list", async ({ page }) => {
     await page.goto(BASE_PATH)
     await box(page, /^Sinners/).click()
@@ -246,6 +326,11 @@ test("every film has a poster stored with the site", async ({ page }) => {
         const problems = () =>
             posters.evaluateAll(images =>
                 (images as HTMLImageElement[])
+                    // They'd wait to be scrolled to.
+                    .map(image => {
+                        image.loading = "eager"
+                        return image
+                    })
                     .filter(
                         image =>
                             !image.naturalWidth ||
@@ -260,6 +345,25 @@ test("every film has a poster stored with the site", async ({ page }) => {
             .filter({ hasNot: page.locator(".art img") })
         await expect(without).toHaveCount(0)
     }
+})
+
+test("posters further down the page wait to be scrolled to", async ({
+    page,
+}) => {
+    // Browsers start early, by up to 2500px, so this needs a long page.
+    await page.setViewportSize({ width: 375, height: 812 })
+    await page.addInitScript(() => {
+        const ids = Array.from({ length: 50 }, (_, id) => id)
+        localStorage.setItem("watchedMovies-2026", JSON.stringify(ids))
+    })
+    await page.goto(BASE_PATH)
+    const poster = (title: RegExp) => box(page, title).locator(".art img")
+    await expect(poster(/^Sinners/)).toHaveClass("in")
+    // Only up for one award, near the bottom.
+    const last = poster(/^The Devil Is Busy/)
+    await expect(last).toHaveClass("waiting")
+    await last.scrollIntoViewIfNeeded()
+    await expect(last).toHaveClass("in")
 })
 
 test("more nominations make a wider box on the shelf", async ({ page }) => {
@@ -366,6 +470,85 @@ test.describe("signed in", () => {
             expect([...movies].sort((a, b) => a - b)).toEqual([1, 3, 6])
     })
 
+    /** Opens a page on an account with nothing in it, and keeps its saves. */
+    const startEmpty = async (
+        page: Page,
+        refuse = (_save: number) => false,
+    ) => {
+        const saves: { at: number; token: string; movies: number[] }[] = []
+        await page.addInitScript(() => {
+            if (sessionStorage.getItem("started")) return
+            sessionStorage.setItem("started", "yes")
+            localStorage.setItem("token", "test")
+            localStorage.setItem("username", "someone")
+        })
+        await page.route(API, route => {
+            const request = route.request()
+            if (request.method() === "GET") return route.fulfill({ json: [] })
+            saves.push({
+                at: Date.now(),
+                token: request.headers().authorization,
+                movies: request.postDataJSON().movies,
+            })
+            return route.fulfill(
+                refuse(saves.length) ? { status: 500 } : { json: {} },
+            )
+        })
+        const loaded = page.waitForResponse(API)
+        await page.goto(BASE_PATH)
+        await loaded
+        return saves
+    }
+    /** Ticks films faster than a person could. */
+    const tickAll = (page: Page, ids: number[]) =>
+        page.evaluate(async ids => {
+            for (const id of ids) {
+                document
+                    .querySelector<HTMLElement>(`main [data-film="${id}"]`)!
+                    .click()
+                await new Promise(done => setTimeout(done, 20))
+            }
+        }, ids)
+
+    test("quick ticks are saved together", async ({ page }) => {
+        const saves = await startEmpty(page)
+        await tickAll(page, [1, 2, 3, 4, 5, 6])
+        await expect.poll(() => saves.length).toBe(2)
+        expect(saves[0].movies).toEqual([1])
+        expect(saves[1].movies).toEqual([1, 2, 3, 4, 5, 6])
+        expect(saves[1].at - saves[0].at).toBeGreaterThan(1000)
+
+        // That was all of it.
+        await page.waitForTimeout(1500)
+        expect(saves.length).toBe(2)
+    })
+
+    test("a refused save is tried again with the latest list", async ({
+        page,
+    }) => {
+        const saves = await startEmpty(page, save => save === 1)
+        await tickAll(page, [1, 2])
+        await expect.poll(() => saves.at(-1)?.movies).toEqual([1, 2])
+    })
+
+    test("quick ticks survive changing year or signing out", async ({
+        page,
+    }) => {
+        const saves = await startEmpty(page)
+        await tickAll(page, [1, 2, 3])
+        // The account doesn't have them all yet, but the page still should.
+        await page.evaluate(() => (location.hash = "/years/2025"))
+        await expect(page.getByText(/You’ve seen 0 of 50 films/)).toBeVisible()
+        await page.evaluate(() => (location.hash = "/years/2026"))
+        await expect(page.getByText(/You’ve seen 3 of 50 films/)).toBeVisible()
+
+        await page.getByRole("button", { name: "someone" }).click()
+        await tickAll(page, [4, 5])
+        await page.getByRole("button", { name: "Sign out" }).click()
+        await expect.poll(() => saves.at(-1)?.movies).toEqual([1, 2, 3, 4, 5])
+        for (const { token } of saves) expect(token).toBe("Bearer test")
+    })
+
     test("signing in loads the saved list and signing out clears it", async ({
         page,
     }) => {
@@ -404,6 +587,184 @@ test.describe("signed in", () => {
         await expect(
             page.getByRole("button", { name: "Sign in" }),
         ).toBeVisible()
+    })
+})
+
+test.describe("films ticked while signed out", () => {
+    type Films = Record<string, number[]>
+
+    /** Ticks films in this browser, and fakes a server with an account. */
+    const start = async (
+        page: Page,
+        {
+            here,
+            account = {},
+            refuse = () => false,
+        }: {
+            here: Films
+            account?: Films
+            /** Whether to turn down a save, given how many there have been. */
+            refuse?: (count: number) => boolean
+        },
+    ) => {
+        let saves = 0
+        await page.route("**/auth/*", route =>
+            route.fulfill({ json: { token: "test" } }),
+        )
+        await page.route("**/api/v1/**", route => {
+            const request = route.request()
+            const url = new URL(request.url())
+            if (url.pathname.endsWith("/letterboxd"))
+                return route.fulfill({ json: { username: "" } })
+            if (request.method() === "GET") {
+                const year = url.searchParams.get("year") ?? ""
+                return route.fulfill({ json: account[year] ?? [] })
+            }
+            if (refuse(++saves)) return route.fulfill({ status: 500 })
+            const body = request.postDataJSON()
+            if (request.method() === "POST") account[body.year] = body.movies
+            for (const year in body.add)
+                account[year] = [
+                    ...new Set([...(account[year] ?? []), ...body.add[year]]),
+                ]
+            return route.fulfill({ json: {} })
+        })
+        await page.goto(BASE_PATH)
+        await page.evaluate(films => {
+            for (const year in films)
+                localStorage.setItem(
+                    `watchedMovies-${year}`,
+                    JSON.stringify(films[year]),
+                )
+        }, here)
+        await page.reload()
+        return account
+    }
+
+    const enter = async (page: Page, isNew = false) => {
+        await page.getByRole("button", { name: "Sign in" }).click()
+        const dialog = page.getByRole("dialog")
+        if (isNew)
+            await dialog
+                .getByRole("button", { name: "Create an account" })
+                .click()
+        await dialog.getByLabel("Username").fill("someone")
+        await dialog.getByLabel("Password").fill("right")
+        await dialog.locator("button[type=submit]").click()
+        await expect(dialog).toBeHidden()
+    }
+    const sorted = (films: number[]) => [...films].sort((a, b) => a - b)
+    const seen = (page: Page, count: number) =>
+        expect(
+            page.getByText(new RegExp(`You’ve seen ${count} of`)),
+        ).toBeVisible()
+
+    test("go to a new account, in every year", async ({ page }) => {
+        const account = await start(page, {
+            here: { 2026: [0, 1], 2025: [7, 8], 2024: [52] },
+        })
+        await enter(page, true)
+        await expect
+            .poll(() => account)
+            .toEqual({ 2026: [0, 1], 2025: [7, 8], 2024: [52] })
+        await seen(page, 2)
+        await page.goto(pathFor("2025"))
+        await seen(page, 2)
+    })
+
+    test("join what an account already has", async ({ page }) => {
+        const account = await start(page, {
+            here: { 2026: [1, 2], 2025: [7] },
+            account: { 2026: [2, 5], 2025: [9] },
+        })
+        await enter(page)
+        await seen(page, 3)
+        await box(page, /^Sinners/).click()
+        await expect.poll(() => sorted(account[2026])).toEqual([1, 2, 3, 5])
+        expect(sorted(account[2025])).toEqual([7, 9])
+    })
+
+    test("aren't lost if the account can't be reached", async ({ page }) => {
+        let isDown = true
+        const account = await start(page, {
+            here: { 2026: [1, 2], 2025: [7] },
+            account: { 2026: [5] },
+            refuse: () => isDown,
+        })
+        const gaveUp = page.waitForEvent("console", message =>
+            message.text().includes("Error adding films"),
+        )
+        await enter(page)
+        await gaveUp
+        await seen(page, 3)
+
+        // The next visit tries again, without a film you've since unticked.
+        await page.locator("main [data-film='1']").first().click()
+        await seen(page, 2)
+        isDown = false
+        await page.reload()
+        await expect
+            .poll(() => [sorted(account[2026]), account[2025]])
+            .toEqual([[2, 5], [7]])
+    })
+
+    test("stay here if you sign out before they're saved", async ({ page }) => {
+        await start(page, {
+            here: { 2026: [1, 2], 2025: [7] },
+            account: { 2026: [5] },
+            refuse: () => true,
+        })
+        const gaveUp = page.waitForEvent("console", message =>
+            message.text().includes("Error adding films"),
+        )
+        await enter(page)
+        await gaveUp
+        await seen(page, 3)
+        await page.getByRole("button", { name: "someone" }).click()
+        await page.getByRole("button", { name: "Sign out" }).click()
+        await seen(page, 2)
+        expect(await getStored(page, "2025")).toEqual([7])
+    })
+
+    test("bring up an account once, when there are enough", async ({
+        page,
+    }) => {
+        await start(page, { here: { 2026: [1], 2025: [7, 8] } })
+        const message = page.getByRole("status")
+        const nudge = /only saved in this browser/
+        const tick = (id: number) =>
+            page.locator(`main [data-film='${id}']`).first().click()
+
+        await tick(20)
+        await expect(message).toContainText("down")
+        await expect(message).not.toContainText(nudge)
+        await tick(21)
+        await expect(message).toContainText(nudge)
+        // Carrying on doesn't send it away.
+        await tick(22)
+        await expect(message).toContainText(nudge)
+        await tick(22)
+        await expect(message).toBeVisible()
+
+        await message.getByRole("button", { name: "Create account" }).click()
+        await expect(
+            page.getByRole("dialog", { name: "Create an account" }),
+        ).toBeVisible()
+        await page.getByRole("button", { name: "Cancel" }).click()
+        await expect(message).toBeHidden()
+        await tick(23)
+        await expect(message).toContainText("down")
+
+        await page.reload()
+        await tick(24)
+        await expect(message).toContainText("down")
+    })
+
+    test("don't bring up an account you're signed in to", async ({ page }) => {
+        await start(page, { here: { 2026: [1, 2, 4, 5, 6] } })
+        await enter(page)
+        await box(page, /^Sinners/).click()
+        await expect(page.getByRole("status")).toContainText("down")
     })
 })
 
@@ -531,7 +892,9 @@ test.describe("pulling from Letterboxd", () => {
         await page.getByRole("button", { name: "Undo" }).click()
         await expect(page.getByText(/You’ve seen 1 of 50 films/)).toBeVisible()
         expect(await getStored(page, "2024")).toEqual([])
-        expect(edits).toEqual([{ add: added }, { remove: added }])
+        await expect
+            .poll(() => edits)
+            .toEqual([{ add: added }, { remove: added }])
     })
 
     test("leaves films you change during a pull alone", async ({ page }) => {

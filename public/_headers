@@ -1,0 +1,7 @@
+# Built files get a new name whenever they change, so they can be kept.
+/assets/*
+  Cache-Control: public, max-age=31536000, immutable
+
+# Posters keep their names, so a changed one shows up within a month.
+/posters/*
+  Cache-Control: public, max-age=2592000

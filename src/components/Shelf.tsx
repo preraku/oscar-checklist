@@ -6,6 +6,7 @@ import {
     useState,
     type CSSProperties,
 } from "react"
+import { flushSync } from "react-dom"
 import type { Look } from "../look.ts"
 import { packShelf } from "../shelf.ts"
 import { plural } from "../utils.ts"
@@ -47,7 +48,9 @@ const Shelf = ({
         if (!wall) return
         const measure = () => setWidth(wall.clientWidth)
         measure()
-        const observer = new ResizeObserver(measure)
+        // Right away, so a shelf of the wrong width is never on screen. Safari
+        // gets here before the styles do, and measures it too narrow at first.
+        const observer = new ResizeObserver(() => flushSync(measure))
         observer.observe(wall)
         return () => observer.disconnect()
     }, [])

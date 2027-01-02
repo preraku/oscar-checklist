@@ -23,18 +23,18 @@ import Toast from "./components/Toast.tsx"
 import VideoBox from "./components/VideoBox.tsx"
 import { getCeremonyEdition } from "./constants.ts"
 import { fillRows, groupFilms, splitPile, type FilmSort } from "./groups.ts"
-import { CARPET, roomColor } from "./look.ts"
+import { buildLooks, CARPET, roomColor } from "./look.ts"
 import { landInPile, pointOut } from "./motion.ts"
+import { shouldNudge } from "./nudge.ts"
 import { useAccount } from "./useAccount.ts"
 import { useLetterboxd, type Pulled } from "./useLetterboxd.ts"
-import { useLooks } from "./useLooks.ts"
 import { useShelfTitles } from "./useShelfTitles.ts"
 import { useWatched } from "./useWatched.ts"
 import { plural, prefersReducedMotion } from "./utils.ts"
 import { countIn, getProgress, getYear, type Film } from "./year.ts"
 
 type AppProps = {
-    year?: string
+    year: string
 }
 
 type View = "category" | "film"
@@ -42,7 +42,13 @@ type View = "category" | "film"
 type StatusFilter = "all" | "unwatched" | "watched" | "winners"
 
 type Notice =
-    | { kind: "marked"; film: Film; finished: string[] }
+    | {
+          kind: "marked"
+          film: Film
+          finished: string[]
+          /** Suggests an account instead of saying what you marked. */
+          nudge: boolean
+      }
     | { kind: "cleared"; films: number[] }
     | ({ kind: "pulled" } & Pulled)
 
@@ -72,6 +78,7 @@ const MAX_ONE_COLUMN = 6
 // How long each message stays up. The ones with an Undo stay longer, and a pull
 // longest, as it can take a while to see that the username was wrong.
 const NOTICE_MS = { marked: 2800, cleared: 6000, pulled: 10_000 }
+const NUDGE_MS = 15_000
 
 const pulledMessage = (
     { from, added, stopped, failed }: Pulled,
@@ -125,20 +132,17 @@ const markedMessage = (
     )
 }
 
-function App({ year: yearName = "2026" }: AppProps) {
+function App({ year: yearName }: AppProps) {
     const year = getYear(yearName)
-    const looks = useLooks(year)
-    const { watched, load, toggle, show, replace, forget } =
+    const looks = useMemo(() => buildLooks(year), [year])
+    const { watched, join, toggle, show, replace, forget } =
         useWatched(yearName)
     const account = useAccount({
-        onSignIn: load,
-        onSignUp: async () => {
-            replace([...watched])
-        },
+        onSignIn: join,
         onSignOut: () => {
             forget()
             letterboxd.forget()
-            setIsNoticeUp(false)
+            hideNotice()
         },
     })
 
@@ -153,24 +157,36 @@ function App({ year: yearName = "2026" }: AppProps) {
     const [notice, setNotice] = useState<Notice | null>(null)
     const [isNoticeOn, setIsNoticeUp] = useState(false)
     const noticeTimer = useRef<number>()
+    const isNudging = useRef(false)
 
     // Unticking a film says nothing, and takes back what ticking it said.
+    const isMarkUp =
+        isNoticeOn && notice?.kind === "marked" && watched.has(notice.film.id)
+    const isNudge = notice?.kind === "marked" && notice.nudge
     const isNoticeUp =
-        isNoticeOn && (notice?.kind !== "marked" || watched.has(notice.film.id))
+        isNoticeOn && (notice?.kind !== "marked" || isMarkUp || isNudge)
 
     const progress = useMemo(() => getProgress(year, watched), [year, watched])
 
-    const announce = useCallback((next: Notice) => {
-        setNotice(next)
-        setIsNoticeUp(true)
-        clearTimeout(noticeTimer.current)
-        noticeTimer.current = window.setTimeout(
-            () => setIsNoticeUp(false),
-            NOTICE_MS[next.kind],
-        )
+    const hideNotice = useCallback(() => {
+        isNudging.current = false
+        setIsNoticeUp(false)
     }, [])
+    const announce = useCallback(
+        (next: Notice) => {
+            isNudging.current = next.kind === "marked" && next.nudge
+            setNotice(next)
+            setIsNoticeUp(true)
+            clearTimeout(noticeTimer.current)
+            noticeTimer.current = window.setTimeout(
+                hideNotice,
+                isNudging.current ? NUDGE_MS : NOTICE_MS[next.kind],
+            )
+        },
+        [hideNotice],
+    )
     useEffect(() => () => clearTimeout(noticeTimer.current), [])
-    useEffect(() => setIsNoticeUp(false), [yearName])
+    useEffect(hideNotice, [yearName, hideNotice])
 
     const letterboxd = useLetterboxd({
         year: yearName,
@@ -210,6 +226,8 @@ function App({ year: yearName = "2026" }: AppProps) {
                 kind: "marked",
                 film: year.films[id],
                 finished: finished.map(({ name }) => name),
+                // It stays up while you carry on ticking.
+                nudge: isNudging.current || shouldNudge(),
             })
         },
         [announce, toggle, touch, year, yearName],
@@ -226,16 +244,15 @@ function App({ year: yearName = "2026" }: AppProps) {
 
     const undoReset = () => {
         if (notice?.kind === "cleared") replace(notice.films)
-        setIsNoticeUp(false)
+        hideNotice()
     }
 
     const undoPull = () => {
         if (notice?.kind === "pulled") letterboxd.undo(notice.added)
-        setIsNoticeUp(false)
+        hideNotice()
     }
 
-    const justMarked =
-        isNoticeUp && notice?.kind === "marked" ? notice.film.id : null
+    const justMarked = isMarkUp ? notice.film.id : null
 
     // After the page has settled into its new shape, drop the big film in.
     useLayoutEffect(() => {
@@ -344,13 +361,11 @@ function App({ year: yearName = "2026" }: AppProps) {
         setTarget({ id, film })
     }
 
-    // Links can point at a category. There is nothing to scroll to until ready.
-    const isReady = looks !== null
+    // Links can point at a category.
     useEffect(() => {
-        if (!isReady) return
         const id = takeLinkedAward()
         if (id) setTarget({ id })
-    }, [isReady])
+    }, [])
 
     useEffect(() => {
         if (year.hasWinners) return
@@ -369,9 +384,6 @@ function App({ year: yearName = "2026" }: AppProps) {
             `How about you? ${url}`
         )
     }
-
-    // Measuring titles before the typefaces arrive would size them all wrong.
-    if (!looks) return <div className="page" aria-busy="true" />
 
     const entry = (film: Film, index: number, brief = false) => (
         <FilmEntry
@@ -795,6 +807,7 @@ function App({ year: yearName = "2026" }: AppProps) {
                 isUp={isNoticeUp}
                 big={
                     notice?.kind === "marked" &&
+                    !isNudge &&
                     notice.film.noms >= BIG_FILM &&
                     year.films[notice.film.id] === notice.film
                         ? {
@@ -805,8 +818,35 @@ function App({ year: yearName = "2026" }: AppProps) {
                         : undefined
                 }
             >
-                {notice?.kind === "marked" && (
+                {notice?.kind === "marked" && !isNudge && (
                     <span>{markedMessage(notice, year.totalNominations)}</span>
+                )}
+                {isNudge && (
+                    <>
+                        <span>
+                            Your list is only saved in this browser. Create an
+                            account to keep it.
+                        </span>
+                        <div className="choices">
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    hideNotice()
+                                    account.openSignUp()
+                                }}
+                                tabIndex={isNoticeUp ? 0 : -1}
+                            >
+                                Create account
+                            </button>
+                            <button
+                                type="button"
+                                onClick={hideNotice}
+                                tabIndex={isNoticeUp ? 0 : -1}
+                            >
+                                Not now
+                            </button>
+                        </div>
+                    </>
                 )}
                 {notice?.kind === "cleared" && (
                     <>
