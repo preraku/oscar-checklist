@@ -1,3 +1,10 @@
+# prerak.net loads this page before you click its link. Chrome only draws it ahead
+# of time if this header allows it, and Safari and Firefox need to keep it for a
+# few minutes. A new version can take that long to show up for recent visitors.
+/
+  Supports-Loading-Mode: credentialed-prerender
+  Cache-Control: public, max-age=300
+
 # Built files get a new name whenever they change, so they can be kept.
 /assets/*
   Cache-Control: public, max-age=31536000, immutable
