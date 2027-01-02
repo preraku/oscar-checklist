@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "@playwright/test"
+import titleSizes from "../../src/titleSizes.json" with { type: "json" }
 
 const YEAR = "2026"
 const pathFor = (year: string) => `/oscar-checklist/#/years/${year}`
@@ -135,6 +136,85 @@ test("changing year doesn't go back to a linked category", async ({ page }) => {
     expect(await top()).toBe(0)
     await page.goBack()
     await expect(page).toHaveURL(/oscar-checklist\/#\/years$/)
+})
+
+test("every kind of address opens the right page", async ({ page }) => {
+    const visit = async (hash: string) => {
+        await page.goto("about:blank")
+        await page.goto(`/oscar-checklist/${hash}`)
+    }
+    for (const hash of ["#/years", "#/years/"]) {
+        await visit(hash)
+        await expect(
+            page.getByRole("heading", { name: "Every year" }),
+        ).toBeVisible()
+    }
+    for (const [hash, year] of [
+        ["#/years/2024", "2024"],
+        ["#/years/2024/", "2024"],
+        ["", YEAR],
+        ["#/", YEAR],
+        ["#/years/1900", YEAR],
+    ]) {
+        await visit(hash)
+        await expect(page.locator("h1 select")).toHaveValue(year)
+    }
+})
+
+test("boxes don't wait for the typefaces, or move when they arrive", async ({
+    page,
+}) => {
+    let arrive = () => {}
+    const arrival = new Promise<void>(resolve => (arrive = resolve))
+    await page.route(/gstatic|\.woff2/, async route => {
+        await arrival
+        await route.continue()
+    })
+    await page.goto(BASE_PATH, { waitUntil: "commit" })
+    await expect(box(page, /^Sinners/)).toBeVisible()
+    const title = page.locator(".tape .title").first()
+    await expect(title).toHaveCSS("opacity", "0")
+
+    // A name that only just fits can still wrap differently further down.
+    const places = () =>
+        page.locator(".tape, .spine, .bay").evaluateAll(elements =>
+            elements
+                .map(element => element.getBoundingClientRect())
+                .filter(({ y }) => y < window.innerHeight)
+                .map(({ x, y, width, height }) =>
+                    [x, y, width, height].map(Math.round).join(),
+                ),
+        )
+    const before = await places()
+    arrive()
+    await expect(title).toHaveCSS("opacity", "1")
+    expect(await places()).toEqual(before)
+})
+
+test("text shows up even if the typefaces never do", async ({ page }) => {
+    await page.route(/googleapis|gstatic|\.woff2/, route => route.abort())
+    await page.goto(BASE_PATH)
+    await expect(page.locator(".tape .title").first()).toHaveCSS("opacity", "1")
+})
+
+test("every title has been measured", async ({ page }) => {
+    await page.goto(BASE_PATH)
+    const now: typeof titleSizes = await page.evaluate(
+        'import("/scripts/measureTitles.ts").then(m => m.measureTitles())',
+    )
+    const hint = "Run `npm run titles` and commit what it changes"
+    expect(titleSizes.spines, hint).toEqual(now.spines)
+    for (const year of Object.keys(now.widths) as (keyof typeof now.widths)[]) {
+        expect(titleSizes.widths[year]?.length, hint).toBe(
+            now.widths[year].length,
+        )
+        now.widths[year].forEach((width, id) =>
+            expect(
+                Math.abs(titleSizes.widths[year][id] - width),
+                `${year} film ${id}. ${hint}`,
+            ).toBeLessThan(0.05),
+        )
+    }
 })
 
 test("year menu switches the route and the list", async ({ page }) => {

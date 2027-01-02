@@ -6,10 +6,10 @@
 
 ## Project Structure & Module Organization
 
-- `src/` is the heart of the SPA: `main.tsx` boots the Vite/React app, `App.tsx` is the top-level orchestrator (state, routing, auth), and `types/`, `data.ts`, and `assets/` host shared typings, seed data, and static assets.
+- `src/` is the heart of the SPA: `main.tsx` boots the Vite/React app, `Pages.tsx` picks the page from the address, `App.tsx` is the top-level orchestrator (state, auth), and `types/`, `data.ts`, and `assets/` host shared typings, seed data, and static assets.
 - `src/components/` holds extracted UI components (`Header`, `Menu`, `Shelf`, `Section`, `VideoBox`, `FilmEntry`, `Toast`, `AuthModal`, `Drawings`).
 - `src/constants.ts`, `src/utils.ts`, and `src/api.ts` hold shared constants, helper functions, and API calls respectively.
-- `src/year.ts` turns `data.ts` into the shape the UI uses; `src/look.ts` picks each film's color and typeface by rule, so adding a year needs no design work. `src/covers/` holds an optional drawing for each film, one file per year; films without one get a plain shape. If a film has two nominees in one category, list its id twice in `nominees`.
+- `src/year.ts` turns `data.ts` into the shape the UI uses; `src/look.ts` picks each film's color and typeface by rule, so adding a year needs no design work. After adding or renaming a film, run `npm run titles` and commit the result. `src/covers/` holds an optional drawing for each film, one file per year; films without one get a plain shape. If a film has two nominees in one category, list its id twice in `nominees`.
 - `public/` mirrors Vite’s static directory, so place icons or manifest files here.
 - `scraping/` collects the backend helpers used to gather nominee data—treat it as a standalone utility space that complements the frontend dataset.
 - Global styles live in `src/index.css`; keep component-specific styles co-located with their React modules when practical.
@@ -22,6 +22,7 @@
 - `npm run expose` is the Vite dev server bound to all interfaces for LAN testing.
 - `npm run build` produces the static output in `dist/` for deployment.
 - `npm run preview` serves the production build locally so you can smoke-test the output.
+- `npm run titles` trims the title typefaces to the characters in use and measures every title (`src/assets/titles/`, `src/titleSizes.json`), so boxes are drawn at the right size before any typeface loads. Needs the Playwright browser.
 - `npm run lint` runs `eslint . --ext js,jsx` with zero warning tolerance—fix any reported issues before merging.
 
 ## Coding Style & Naming Conventions

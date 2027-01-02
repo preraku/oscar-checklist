@@ -12,4 +12,9 @@ export default defineConfig(() => ({
         },
     },
     base: process.env.VITE_BASE || "/",
+    // Keep small fonts as files. Inside the CSS they'd hold up the page.
+    build: {
+        assetsInlineLimit: file =>
+            file.endsWith(".woff2") ? false : undefined,
+    },
 }))

@@ -23,18 +23,17 @@ import Toast from "./components/Toast.tsx"
 import VideoBox from "./components/VideoBox.tsx"
 import { getCeremonyEdition } from "./constants.ts"
 import { fillRows, groupFilms, splitPile, type FilmSort } from "./groups.ts"
-import { CARPET, roomColor } from "./look.ts"
+import { buildLooks, CARPET, roomColor } from "./look.ts"
 import { landInPile, pointOut } from "./motion.ts"
 import { useAccount } from "./useAccount.ts"
 import { useLetterboxd, type Pulled } from "./useLetterboxd.ts"
-import { useLooks } from "./useLooks.ts"
 import { useShelfTitles } from "./useShelfTitles.ts"
 import { useWatched } from "./useWatched.ts"
 import { plural, prefersReducedMotion } from "./utils.ts"
 import { countIn, getProgress, getYear, type Film } from "./year.ts"
 
 type AppProps = {
-    year?: string
+    year: string
 }
 
 type View = "category" | "film"
@@ -125,9 +124,9 @@ const markedMessage = (
     )
 }
 
-function App({ year: yearName = "2026" }: AppProps) {
+function App({ year: yearName }: AppProps) {
     const year = getYear(yearName)
-    const looks = useLooks(year)
+    const looks = useMemo(() => buildLooks(year), [year])
     const { watched, load, toggle, show, replace, forget } =
         useWatched(yearName)
     const account = useAccount({
@@ -344,13 +343,11 @@ function App({ year: yearName = "2026" }: AppProps) {
         setTarget({ id, film })
     }
 
-    // Links can point at a category. There is nothing to scroll to until ready.
-    const isReady = looks !== null
+    // Links can point at a category.
     useEffect(() => {
-        if (!isReady) return
         const id = takeLinkedAward()
         if (id) setTarget({ id })
-    }, [isReady])
+    }, [])
 
     useEffect(() => {
         if (year.hasWinners) return
@@ -369,9 +366,6 @@ function App({ year: yearName = "2026" }: AppProps) {
             `How about you? ${url}`
         )
     }
-
-    // Measuring titles before the typefaces arrive would size them all wrong.
-    if (!looks) return <div className="page" aria-busy="true" />
 
     const entry = (film: Film, index: number, brief = false) => (
         <FilmEntry

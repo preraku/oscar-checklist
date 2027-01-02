@@ -20,6 +20,6 @@ module.exports = {
         ],
     },
     overrides: [
-        { files: ["vite.config.js"], env: { node: true } },
+        { files: ["vite.config.js", "scripts/*.js"], env: { node: true } },
     ],
 }

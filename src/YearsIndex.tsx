@@ -2,13 +2,12 @@ import { useMemo, type CSSProperties } from "react"
 import Shelf from "./components/Shelf.tsx"
 import { getCeremonyEdition } from "./constants.ts"
 import { availableYears } from "./data.ts"
-import { roomColor } from "./look.ts"
-import { useLooks } from "./useLooks.ts"
+import { buildLooks, roomColor } from "./look.ts"
 import { readSavedMovies } from "./useWatched.ts"
 import { getYear, type Year } from "./year.ts"
 
 const YearRow = ({ year, index }: { year: Year; index: number }) => {
-    const looks = useLooks(year)
+    const looks = useMemo(() => buildLooks(year), [year])
     const watched = useMemo(() => readSavedMovies(year.year), [year])
     const seen = year.films.filter(film => watched.has(film.id)).length
 
@@ -31,14 +30,12 @@ const YearRow = ({ year, index }: { year: Year; index: number }) => {
                     )}
                 </p>
             </a>
-            {looks && (
-                <Shelf
-                    year={year}
-                    looks={looks}
-                    watched={watched}
-                    showTitles={false}
-                />
-            )}
+            <Shelf
+                year={year}
+                looks={looks}
+                watched={watched}
+                showTitles={false}
+            />
         </li>
     )
 }
