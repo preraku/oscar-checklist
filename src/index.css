@@ -1025,6 +1025,17 @@
         line-height: 1.2;
         box-shadow: 0 0 0 3px #fff;
     }
+    .toast:has(.choices) {
+        flex-wrap: wrap;
+        gap: 4px 20px;
+    }
+    .toast .choices {
+        display: flex;
+        gap: 20px;
+    }
+    .toast .choices button {
+        padding: 6px 0;
+    }
     .toast .cover {
         flex: none;
         width: 44px;

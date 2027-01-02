@@ -2,13 +2,13 @@ import { useState, type FormEvent } from "react"
 import { API_URL } from "./constants.ts"
 
 type Handlers = {
+    /** Called after signing up too. */
     onSignIn: () => Promise<void>
-    onSignUp: () => Promise<void>
     onSignOut: () => void
 }
 
 /** Signing in, signing up and signing out. */
-export const useAccount = ({ onSignIn, onSignUp, onSignOut }: Handlers) => {
+export const useAccount = ({ onSignIn, onSignOut }: Handlers) => {
     const [token, setToken] = useState(
         () => localStorage.getItem("token") || "",
     )
@@ -49,7 +49,7 @@ export const useAccount = ({ onSignIn, onSignUp, onSignOut }: Handlers) => {
             setUsername(name)
             setError("")
             setIsOpen(false)
-            await (isLoginMode ? onSignIn() : onSignUp())
+            await onSignIn()
         } catch {
             setError(
                 "Can’t reach the server. Check your connection and try again.",
@@ -72,7 +72,14 @@ export const useAccount = ({ onSignIn, onSignUp, onSignOut }: Handlers) => {
         isOpen,
         isLoginMode,
         error,
-        open: () => setIsOpen(true),
+        open: () => {
+            setIsLoginMode(true)
+            setIsOpen(true)
+        },
+        openSignUp: () => {
+            setIsLoginMode(false)
+            setIsOpen(true)
+        },
         close: () => {
             setError("")
             setIsOpen(false)
