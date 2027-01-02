@@ -3,8 +3,11 @@
     <head>
         <meta charset="UTF-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-        <meta http-equiv="refresh" content="0; url=/" />
         <title>Oscars Checklist</title>
+        <script>
+            const isOnGitHub = location.hostname.endsWith("github.io")
+            location.replace(isOnGitHub ? "/oscar-checklist/" : "/")
+        </script>
     </head>
     <body>
         <a href="/">Go to the checklist</a>
