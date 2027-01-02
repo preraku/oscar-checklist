@@ -197,6 +197,58 @@ test("text shows up even if the typefaces never do", async ({ page }) => {
     await expect(page.locator(".tape .title").first()).toHaveCSS("opacity", "1")
 })
 
+test("refreshing draws the whole page at once, and nothing moves", async ({
+    page,
+}) => {
+    await page.route("**/api/v1/**", async route => {
+        // Well after the page has been drawn.
+        await new Promise(done => setTimeout(done, 400))
+        const isName = route.request().url().includes("letterboxd")
+        await route
+            .fulfill({ json: isName ? { username: "" } : [1, 3, 5, 6] })
+            .catch(() => {}) // Refreshed before it came
+    })
+    await page.addInitScript(() => {
+        localStorage.setItem("token", "test")
+        localStorage.setItem("username", "someone")
+        const look = () => {
+            const header = document.querySelector("header")
+            if (!header) return requestAnimationFrame(look)
+            Object.assign(window, {
+                first: {
+                    header: header.textContent,
+                    top: document.querySelector("nav")!.offsetTop,
+                    fades: getComputedStyle(header.querySelector(".tally")!)
+                        .opacity,
+                },
+            })
+        }
+        look()
+    })
+    const button = page.getByRole("button", { name: "Pull from Letterboxd" })
+    await page.goto(BASE_PATH)
+    await expect(button).toBeVisible()
+    await expect(page.getByText(/You’ve seen 4 of 50 films/)).toBeVisible()
+    await expect(page.locator("html")).toHaveClass(/text-ready/)
+
+    // A busy computer may take too long to read the typefaces back.
+    await expect(async () => {
+        const loaded = page.waitForResponse("**/api/v1/letterboxd")
+        await page.reload()
+        await loaded
+        await page.waitForTimeout(100)
+        const { first, last } = await page.evaluate(() => ({
+            first: (window as unknown as { first: unknown }).first,
+            last: {
+                header: document.querySelector("header")!.textContent,
+                top: document.querySelector("nav")!.offsetTop,
+                fades: "1",
+            },
+        }))
+        expect(first).toEqual(last)
+    }).toPass({ timeout: 15_000 })
+})
+
 test("every title has been measured", async ({ page }) => {
     await page.goto(BASE_PATH)
     const now: typeof titleSizes = await page.evaluate(
